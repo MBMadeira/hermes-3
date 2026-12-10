@@ -222,9 +222,10 @@ The ion heat transmission coefficient assumes that ions arrive with kinetic ener
 :math:`\frac{1}{2}m_i c_s^2`; with the drift their kinetic energy is
 :math:`\frac{1}{2}m_i v_{||}^2`, so the total ion energy flux is
 :math:`\left[\gamma_i T_i + \frac{1}{2}m_i\left(v_{||}^2 - c_s^2\right)\right] n u`
-(unchanged without drift). When :math:`|v_E/\Theta| > c_s` at a cold target the drift alone carries
-the plasma into the target supersonically: :math:`|u| > c_s` with :math:`v_{||} \approx 0`, and the
-Bohm condition no longer constrains :math:`v_{||}` there. The energy carried through the target by the drift component
+(unchanged without drift). A target becomes supersonic (:math:`|u| > c_s`) when the sound speed
+falls towards it fast enough, as without drift; the drift lowers the required rate on the side it
+points to. Sonic outflow is impossible once :math:`v_E/\Theta \geq 2 c_s` at a target, which then
+has to be supersonic (see ``examples/stellarator-1D/kriete-exb-drift-pressure/README.md``). The energy carried through the target by the drift component
 (:math:`\frac{5}{2} p w` and :math:`\frac{1}{2} m n v_{||}^2 w`) is subtracted from the sheath sink:
 
 .. code-block:: ini

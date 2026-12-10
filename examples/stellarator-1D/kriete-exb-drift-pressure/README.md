@@ -45,15 +45,58 @@ through the sheaths and as the kinetic energy given to source particles
 better than 10⁻³ in all cases. Because conduction keeps the temperature nearly
 uniform here, the target density asymmetry follows Kriete's isothermal result
 (1+γ)/(1−γ); it approaches it further as the conductivity is increased. The
-exception is v_E = 132 m/s: there w = v_E/Θ = 132 km/s exceeds c_s ≈ 127 km/s at
-the upper target, so the drift alone carries the plasma into that target
-supersonically (u = 1.14 c_s), and the ratio is 6% below Kriete's.
+exception is v_E = 132 m/s: the upper target is supersonic (u = 1.14 c_s), so
+the density ratio is 6% below Kriete's. The ratio of the target fluxes still
+follows the exact relation in the next section.
 
 Other checks: v_E → −v_E mirrors the solution (2.8×10⁻⁵); 1 and 2 processors
 agree (1.5×10⁻⁴); ny = 400 gives n_upper/n_lower = 1.629. The case with
 binormal anomalous transport (`binormal_stpm` with D = χ = ν = 1 m²/s, listed
 before `electron_force_balance`, which uses the electron momentum source) also
 reaches a steady state.
+
+## Momentum flux and the target fluxes
+
+In steady state, without neutrals or viscosity, the momentum flux
+Π = m n v∥ u + p (u = v∥ + w, p = p_e + p_i) is constant along the field line.
+Writing it as Π = m Γ [c (M + 1/M) − w], with Γ = n u, c² = (T_e + T_i)/m and
+M = u/c, and evaluating it at both targets gives the ratio of the target
+fluxes for any temperature profile:
+
+    Γ_up / |Γ_lo| = [c_lo (M_lo + 1/M_lo) + w] / [c_up (M_up + 1/M_up) − w]
+                  = (2 c_lo + w) / (2 c_up − w)       for sonic targets
+
+With neutrals the right-hand side is multiplied by Π_up/Π_lo. Sonic outflow
+at the upper target is impossible once w ≥ 2 c_up; that target must then be
+supersonic. The flux ratio, not the density ratio (which also depends on the
+target Mach numbers), is the quantity to compare with Kriete's (1+γ)/(1−γ).
+
+`check_momentum_flux.py RUN ...` prints, for each run, the variation of Π along
+the field line, the flux ratio against this relation, the residual of the
+Mach-number equation
+
+    (1 − M²) dM/ds = (S/Γ) M (M² + 1 − 2γM) + (d ln c/ds) M (M² + 1),   γ = w/(2c)
+
+and any sonic point inside the domain against the condition for a smooth
+transition, −d ln c/ds = (1 − γ) S/Γ at M = +1 (and d ln c/ds = (1 + γ) S/|Γ|
+at M = −1). It works for this example and for `../kriete-exb-drift-recycling`.
+
+| Run (ny = 200 unless stated) | γ_up | M_up | Flux ratio | Relation |
+| --- | --- | --- | --- | --- |
+| v_E = 66 m/s | 0.26 | 0.99 | 1.679 | 1.693 |
+| v_E = 132 m/s | 0.52 | 1.14 | 3.081 | 3.115 |
+| Half power, v_E = 66 m/s | 0.39 | 1.48 | 2.067 | 2.045 |
+| Half power, v_E from the sheath potential | 0.18 | 1.34 | 1.400 | 1.384 |
+| Double power, v_E = 66 m/s | 0.19 | 0.98 | 1.459 | 1.464 |
+| Double power, v_E from the sheath potential | 0.37 | 0.98 | 2.186 | 2.202 |
+| `sheath_boundary`, v_E = 66 m/s, ny = 400 (Newton) | 0.28 | 1.17 | 1.707 | 1.718 |
+
+Π is constant to 3% and the relation holds to 1.1%. Where the upper sonic
+point lies inside the domain and is resolved (v_E = 132 m/s, half power,
+`sheath_boundary` at ny = 400), −d ln c/ds at that point equals (1 − γ) S/Γ
+to 1.2%. The drift lowers the cooling rate needed for a supersonic target by
+the factor 1 − γ on the side it points to, which is why the upper target turns
+supersonic first. All of these runs are made by `../paper/run_paper.sh`.
 
 In Kriete's geometry with source-free legs (`y_xpoint = 0.4`) the solution is
 steady with pressure evolved; the legs become supersonic (u ≈ −1.43, +1.58 c_s)
@@ -127,8 +170,9 @@ that λ_φ, the sheath-mode run reaches the same steady state (profiles within
 With constant v_E, γ = v_E/(2 c_s Θ) grows as the plasma cools; with v_E from
 the sheath potential, v_E ∝ T_e at the targets and γ ∝ √T_e, so the drift
 asymmetry grows with power instead. At half power the upper target is
-supersonic (u/c_s ≈ 1.3–1.5 in the last cell) and the asymmetry is below
-Kriete's isothermal estimate in both modes.
+supersonic (u/c_s ≈ 1.3–1.5 in the last cell) and the density asymmetry is
+below Kriete's isothermal estimate in both modes; the flux ratios (2.07 with
+constant v_E, 1.40 from the sheath potential) follow the relation above.
 
 The decay length needed for v_E ≈ 66 m/s with Θ = 10⁻³ is about 1 m; for a
 decay length of a few cm, v_E from this formula is tens of times larger and

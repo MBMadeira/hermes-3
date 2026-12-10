@@ -87,11 +87,25 @@ n_upper/n_lower = 1.05 and 1.67.
   recycling flux goes to the upper target: the lower target stays at
   ~120 eV and ~3×10²³ m⁻² s⁻¹ throughout the scan, while the upper target
   cools from 45 to 4 eV.
-- At the cold target the drift becomes faster than sound: w = v_E/Θ =
-  66 km/s, while c_s ≈ 20 km/s at 4 eV. The drift alone then carries the
-  plasma into the target (u > c_s with v∥ ≈ 0), and the Bohm condition no
-  longer constrains v∥ there. With constant v_E this is where the model is
-  least realistic: in W7-X, v_E falls as the target plasma cools.
+- The amplification is kinematic, not momentum loss to the neutrals. The
+  momentum flux Π = m n v∥ u + p gives, at the two targets,
+  Γ_up/Γ_lo = (Π_up/Π_lo) × [c_lo (M_lo + 1/M_lo) + w] / [c_up (M_up + 1/M_up) − w]
+  (see `../kriete-exb-drift-pressure/check_momentum_flux.py`). At v_E = 66 m/s:
+
+  | R | γ_up = w/(2c_up) | M_up | Π_up/Π_lo | Kinematic factor | Flux ratio |
+  | --- | --- | --- | --- | --- | --- |
+  | 0.90 | 0.51 | 0.98 | 1.23 | 4.8 | 5.9 |
+  | 0.95 | 0.79 | 1.64 | 1.18 | 10.6 | 12.5 |
+  | 0.97 | 1.14 | 2.42 | 1.13 | 18.3 | 20.7 |
+  | 0.98 | 1.68 | 3.50 | 0.93 | 35.5 | 32.9 |
+
+  The momentum factor stays within 25% of 1 while the kinematic factor grows
+  sevenfold: the cooling upper target lowers c_up and raises γ_up, which sends
+  still more flux there. Sonic outflow is impossible once w ≥ 2c_up (γ_up ≥ 1,
+  from R = 0.97), and the upper target is then supersonic, with
+  M_up > γ_up + √(γ_up² − 1). It is already supersonic at R = 0.95, because
+  the sound speed falls fast enough towards it. With constant v_E this is where
+  the model is least realistic: in W7-X, v_E falls as the target plasma cools.
 - At R = 0.99 (target flux Γ_core/(1 − R) = 2×10²⁵ m⁻² s⁻¹) there is a
   steady state without drift, at 3.8 eV at both targets, with radiation and
   ionisation taking 52% of the input power. With any drift no steady state was

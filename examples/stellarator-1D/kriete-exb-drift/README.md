@@ -63,3 +63,32 @@ Other checks:
   after 50 outputs to |u| = 1.05 c_s and 1.73 after 200 outputs. The symmetric
   case without drift does not settle either. For this reason the default input
   places the X-points at the targets.
+
+## Target fluxes, and γ beyond 0.5
+
+Kriete's model is stated for |γ| ≤ 0.5, where the stagnation point
+3γ − 4γ³ reaches the upper target, but the solution holds for all |γ| < 1. The
+target flux ratio is (1+γ)/(1−γ) as well, and the lower target receives the
+fraction (1 − γ)/2 of the source. For γ > 0.5 the parallel flow points towards
+the lower target everywhere (v∥/c_s = 1 − 2γ < 0 at the upper target); the
+drift still carries the plasma into the upper target. For γ ≥ 1 there is no
+solution with sonic outflow at both targets: the Mach number u/c_s is uniform,
+M = γ + √(γ² − 1), and the density rises linearly from zero at the lower
+target, which receives no flux.
+
+The flux ratio converges much faster than the density ratio, because the
+density next to a target depends on the square-root profile of M there. With
+ny = 200 (deviation from (1+γ)/(1−γ)):
+
+| γ | Flux ratio | Density ratio | Lower target share of the source (analytic) | v∥/c_s at the upper target (analytic) |
+| --- | --- | --- | --- | --- |
+| 0.25 | −0.2% | −1.9% | 0.3756 (0.375) | +0.48 (+0.5) |
+| 0.5 | −0.6% | −4.4% | 0.2512 (0.25) | −0.02 (0) |
+| 0.6 | −0.9% | −5.8% | 0.2015 (0.2) | −0.21 (−0.2) |
+| 0.75 | −1.7% | −9.0% | 0.1269 (0.125) | −0.51 (−0.5) |
+| 0.9 | −4.7% | −17.1% | 0.0523 (0.05) | −0.81 (−0.8) |
+| 0.9, ny = 400 | −2.6% | −11.6% | 0.0513 | −0.80 |
+
+For γ = 1, 1.5 and 2 the mid-point Mach number is 1.06, 2.61 and 3.72
+(analytic 1, 2.62, 3.73), and the lower target receives 0.2% of the source or
+less. These runs are made by `../paper/run_paper.sh` (step `isothermal`).
