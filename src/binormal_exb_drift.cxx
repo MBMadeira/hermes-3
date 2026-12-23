@@ -22,6 +22,22 @@ BinormalExBSettings readBinormalExBSettings(Options& options, const Options& uni
   // Reference sound speed [m/s]: rho_s0 * Omega_ci
   const BoutReal Cs0 = get<BoutReal>(units["meters"]) / get<BoutReal>(units["seconds"]);
 
+  const std::string mode =
+      options["vE_mode"]
+          .doc("How the binormal ExB velocity is set: 'constant' (input vE), "
+               "'sheath' (from the sheath potential at the targets) or 'potential' "
+               "(from the evolving potential fields:phi, in 2D)")
+          .withDefault<std::string>("constant");
+
+  if (mode == "potential") {
+    BinormalExBSettings settings;
+    settings.mode = BinormalExBSettings::Mode::potential;
+    settings.momentum_advection = true;
+    settings.energy_advection = true;
+    settings.W = Field3D(0.0); // Set in update()
+    return settings;
+  }
+
   const Field3D Theta =
       options["Theta"]
           .doc("Field line pitch inside the island, Theta = sin(theta_i)")
@@ -42,12 +58,6 @@ BinormalExBSettings readBinormalExBSettings(Options& options, const Options& uni
           .doc("Advect internal energy (3/2 p) with the binormal drift?")
           .withDefault<bool>(true);
 
-  const std::string mode =
-      options["vE_mode"]
-          .doc("How the binormal ExB velocity is set: 'constant' (input vE) or "
-               "'sheath' (from the sheath potential at the targets)")
-          .withDefault<std::string>("constant");
-
   if (mode == "constant") {
     settings.mode = BinormalExBSettings::Mode::constant;
     const Field3D vE =
@@ -59,7 +69,7 @@ BinormalExBSettings readBinormalExBSettings(Options& options, const Options& uni
     return settings;
   }
   if (mode != "sheath") {
-    throw BoutException("binormal ExB drift: vE_mode must be 'constant' or 'sheath', "
+    throw BoutException("binormal ExB drift: vE_mode must be 'constant', 'sheath' or 'potential', "
                         "not '{:s}'",
                         mode);
   }
@@ -120,6 +130,9 @@ BinormalExBSettings readBinormalExBSettings(Options& options, const Options& uni
 }
 
 std::vector<Permissions::VarRights> BinormalExBSettings::statePermissions() const {
+  if (mode == Mode::potential) {
+    return {readOnly("fields:phi", Regions::Interior)};
+  }
   if (mode != Mode::sheath) {
     return {};
   }
@@ -132,6 +145,42 @@ std::vector<Permissions::VarRights> BinormalExBSettings::statePermissions() cons
 }
 
 void BinormalExBSettings::update(GuardedOptions& state) {
+  if (mode == Mode::potential) {
+    // ExB velocity along y as an equivalent parallel velocity. The same
+    // expression as the Y flux in Div_n_bxGrad_f_B_XPPM. Radial derivatives
+    // only: at a target W is the value in the last cell.
+    const Field3D phi = getNoBoundary<Field3D>(state["fields"]["phi"]);
+    Mesh* mesh = phi.getMesh();
+    const Coordinates* coord = mesh->getCoordinates();
+    const auto& g11 = coord->g11();
+    const auto& g23 = coord->g23();
+    const auto& g_22 = coord->g_22();
+    const auto& B = coord->Bxy();
+    const auto& dx = coord->dx();
+    W = zeroFrom(phi);
+    for (int jx = mesh->xstart; jx <= mesh->xend; jx++) {
+      for (int jy = mesh->ystart; jy <= mesh->yend; jy++) {
+        for (int jz = 0; jz < mesh->LocalNz; jz++) {
+          const BoutReal dphidx =
+              0.5 * (phi(jx + 1, jy, jz) - phi(jx - 1, jy, jz)) / dx(jx, jy, jz);
+          W(jx, jy, jz) = -sqrt(g_22(jx, jy, jz)) * g11(jx, jy, jz) * g23(jx, jy, jz)
+                          / SQ(B(jx, jy, jz)) * dphidx;
+        }
+      }
+    }
+    // Constant into the targets, so that the face average is the cell value
+    for (RangeIterator r = mesh->iterateBndryLowerY(); !r.isDone(); r++) {
+      for (int jz = 0; jz < mesh->LocalNz; jz++) {
+        W(r.ind, mesh->ystart - 1, jz) = W(r.ind, mesh->ystart, jz);
+      }
+    }
+    for (RangeIterator r = mesh->iterateBndryUpperY(); !r.isDone(); r++) {
+      for (int jz = 0; jz < mesh->LocalNz; jz++) {
+        W(r.ind, mesh->yend + 1, jz) = W(r.ind, mesh->yend, jz);
+      }
+    }
+    return;
+  }
   if (mode != Mode::sheath) {
     return;
   }
@@ -212,6 +261,69 @@ void BinormalExBSettings::update(GuardedOptions& state) {
   BOUT_FOR(i, W.getRegion("RGN_ALL")) { W[i] = vE * inv_Theta_Cs0[i]; }
 }
 
+namespace {
+/// Minus the divergence of the ExB flux of f through the targets and the radial
+/// boundaries, in the cells next to them; zero elsewhere. The interior faces are
+/// in Div_n_bxGrad_f_B_XPPM (with bndry_flux = false).
+///
+/// Targets: face average of f set by the sheath component, and the same face area
+/// as the sheath and Div_par_mod. Radial boundaries: f in the last cell for
+/// outflow and the boundary value for inflow.
+Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi) {
+  Mesh* mesh = f.getMesh();
+  const Coordinates* coord = mesh->getCoordinates();
+  const auto& J = coord->J();
+  const auto& g_22 = coord->g_22();
+  const auto& dy = coord->dy();
+  const auto& dx = coord->dx();
+  Field3D result = zeroFrom(f);
+
+  auto target_face = [&](int x, int y, int yg, BoutReal outward) {
+    for (int z = 0; z < mesh->LocalNz; z++) {
+      // As in FV::Div_par_mod: average of J / sqrt(g_22) at the cell centres
+      const BoutReal area = 0.5
+                            * (J(x, y, z) / sqrt(g_22(x, y, z))
+                               + J(x, yg, z) / sqrt(g_22(x, yg, z)));
+      const BoutReal flux =
+          0.5 * (f(x, y, z) + f(x, yg, z)) * 0.5 * (W(x, y, z) + W(x, yg, z));
+      result(x, y, z) -= outward * flux * area / (J(x, y, z) * dy(x, y, z));
+    }
+  };
+  for (RangeIterator r = mesh->iterateBndryLowerY(); !r.isDone(); r++) {
+    target_face(r.ind, mesh->ystart, mesh->ystart - 1, -1.0);
+  }
+  for (RangeIterator r = mesh->iterateBndryUpperY(); !r.isDone(); r++) {
+    target_face(r.ind, mesh->yend, mesh->yend + 1, 1.0);
+  }
+
+  auto radial_face = [&](int x, int xg, BoutReal outward) {
+    const bool open = !mesh->periodicY(x);
+    for (int y = mesh->ystart; y <= mesh->yend; y++) {
+      // One-sided derivative next to a target
+      const int yp = (open and mesh->lastY(x) and y == mesh->yend) ? y : y + 1;
+      const int ym = (open and mesh->firstY(x) and y == mesh->ystart) ? y : y - 1;
+      for (int z = 0; z < mesh->LocalNz; z++) {
+        const BoutReal dphidy =
+            (phi(x, yp, z) - phi(x, ym, z)) / ((yp - ym) * dy(x, y, z));
+        // J times the contravariant x component of the ExB velocity
+        const BoutReal v = J(x, y, z) * coord->g11()(x, y, z) * coord->g23()(x, y, z)
+                           / SQ(coord->Bxy()(x, y, z)) * dphidy;
+        const BoutReal value =
+            (outward * v > 0.0) ? f(x, y, z) : 0.5 * (f(x, y, z) + f(xg, y, z));
+        result(x, y, z) -= outward * v * value / (J(x, y, z) * dx(x, y, z));
+      }
+    }
+  };
+  if (mesh->firstX()) {
+    radial_face(mesh->xstart, mesh->xstart - 1, -1.0);
+  }
+  if (mesh->lastX()) {
+    radial_face(mesh->xend, mesh->xend + 1, 1.0);
+  }
+  return result;
+}
+} // namespace
+
 BinormalExBDrift::BinormalExBDrift(std::string name, Options& alloptions,
                                    [[maybe_unused]] Solver* solver)
     : NamedComponent(name, {
@@ -229,6 +341,11 @@ BinormalExBDrift::BinormalExBDrift(std::string name, Options& alloptions,
 
   settings = readBinormalExBSettings(options, alloptions["units"]);
   abs_W = abs(settings.W);
+
+  if (settings.mode == BinormalExBSettings::Mode::potential) {
+    setPermissions(readIfSet("species:{charged}:momentum"));
+    setPermissions(readWrite("species:{charged}:momentum_source"));
+  }
 
   // With v_E set by the sheath potential, the target plasma is read too. Ion
   // density is already read in the whole domain.
@@ -265,6 +382,33 @@ void BinormalExBDrift::transform_impl(GuardedOptions& state) {
     const bool is_ion = species_type == SpeciesType::ion;
 
     GuardedOptions species = allspecies[species_name];
+
+    if (settings.mode == BinormalExBSettings::Mode::potential) {
+      // Only the flow through the boundaries: the interior is in evolve_*
+      const Field3D phi = getNoBoundary<Field3D>(state["fields"]["phi"]);
+      if (is_ion and species.isSet("density")) {
+        const Field3D S =
+            boundaryExBSource(GET_VALUE(Field3D, species["density"]), settings.W, phi);
+        add(species["density_source"], S);
+        if (diagnose) {
+          particle_source[species_name] = S;
+        }
+      }
+      if (species.isSet("momentum")) {
+        // Also electrons, if their momentum is evolved
+        add(species["momentum_source"],
+            boundaryExBSource(GET_VALUE(Field3D, species["momentum"]), settings.W, phi));
+      }
+      if (species.isSet("pressure")) {
+        const Field3D E =
+            1.5 * boundaryExBSource(GET_VALUE(Field3D, species["pressure"]), settings.W, phi);
+        add(species["energy_source"], E);
+        if (diagnose) {
+          energy_source[species_name] = E;
+        }
+      }
+      continue;
+    }
 
     if (is_ion and species.isSet("density")) {
       const Field3D N = GET_VALUE(Field3D, species["density"]);
@@ -325,7 +469,15 @@ void BinormalExBDrift::outputVars(Options& state) {
   const auto rho_s0 = get<BoutReal>(state["rho_s0"]);
   const std::string& name = objectName();
 
-  if (settings.selfConsistent()) {
+  if (settings.mode == BinormalExBSettings::Mode::potential) {
+    set_with_attrs(state[std::string("w_") + name], settings.W,
+                   {{"time_dimension", "t"},
+                    {"units", "m / s"},
+                    {"conversion", Cs0},
+                    {"standard_name", "effective parallel drift velocity"},
+                    {"long_name", "ExB velocity along y divided by field line pitch"},
+                    {"source", "binormal_exb_drift"}});
+  } else if (settings.selfConsistent()) {
     // Time-dependent v_E set by the sheath potential
     set_with_attrs(state[std::string("w_") + name], settings.W,
                    {{"time_dimension", "t"},

@@ -46,7 +46,8 @@ struct BinormalExBSettings {
   bool energy_advection{false};   ///< Advect internal energy with the drift?
 
   /// How v_E is set
-  enum class Mode { constant, sheath };
+  /// (potential: from the 2D potential fields:phi; W is only used at the targets)
+  enum class Mode { constant, sheath, potential };
   Mode mode{Mode::constant};
 
   /// Which target sheath potential sets v_E in sheath mode
@@ -66,8 +67,9 @@ struct BinormalExBSettings {
   BoutReal phi_upper{0.0}; ///< Sheath potential at the upper target [V]
 
   /// Is v_E set by the plasma (sheath mode)?
-  bool selfConsistent() const { return mode == Mode::sheath; }
+  bool selfConsistent() const { return mode != Mode::constant; }
 
+  /// In potential mode, set W from the potential fields:phi in `state`.
   /// In sheath mode, set v_E and W from the sheath potentials of the plasma in
   /// `state`. Does nothing in constant mode. Must be called on all processors
   /// (the target values are shared between processors).
@@ -80,7 +82,8 @@ struct BinormalExBSettings {
   /// Energy flux through a target carried by the binormal_exb_drift component,
   /// for a species with temperature T, density n, parallel velocity vpar and
   /// mass `mass` at the sheath entrance, where the drift velocity is w:
-  /// enthalpy 5/2 n T w (if energy is advected) plus kinetic energy
+  /// enthalpy 5/2 n T w (if energy is advected; internal energy 3/2 n T w in
+  /// potential mode) plus kinetic energy
   /// 1/2 m n v_par^2 w (if momentum is advected).
   ///
   /// Sheath components subtract this from their heat flux, so that the total
@@ -89,7 +92,8 @@ struct BinormalExBSettings {
                             BoutReal w) const {
     BoutReal flux = 0.0;
     if (energy_advection) {
-      flux += 2.5 * T * n * w;
+      // In potential mode the ExB drift advects the internal energy 3/2 p
+      flux += (mode == Mode::potential ? 1.5 : 2.5) * T * n * w;
     }
     if (momentum_advection) {
       flux += 0.5 * mass * vpar * vpar * n * w;
@@ -101,8 +105,10 @@ struct BinormalExBSettings {
 /// Read the binormal ExB drift settings from an options section
 ///
 /// Reads:
-///   - vE_mode             How v_E is set: "constant" (default; input vE) or
-///                         "sheath" (from the target sheath potentials)
+///   - vE_mode             How v_E is set: "constant" (default; input vE),
+///                         "sheath" (from the target sheath potentials) or
+///                         "potential" (2D models: from the evolving potential
+///                         fields:phi; no other drift options are needed)
 ///   - vE                  constant mode: Binormal ExB velocity [m/s]. Positive
 ///                         is towards increasing y (the upper target). Should
 ///                         be constant: a vE varying along y makes the drift
@@ -149,6 +155,18 @@ BinormalExBSettings readBinormalExBSettings(Options& options, const Options& uni
 /// average) values set by the sheath component. The total particle flux
 /// through a target is then n (v_par + w), which the generalised Bohm
 /// condition in sheath_boundary_simple (option exb_drift) sets to +/- n c_s.
+///
+/// In 2D models with an evolving potential (vE_mode = potential) the evolve_*
+/// components already contain the ExB drift in the interior, but with
+/// bndry_flux = false no ExB flow through the boundaries. This component then
+/// only adds that flow, through the targets and through the radial boundaries
+/// (inflow brings the boundary values of the plasma). At the targets, with
+///
+///     w = - sqrt(g_22) g^11 g^23 / B^2 dphi/dx
+///
+/// (the ExB velocity along y divided by the pitch). The particle flux through a
+/// target is n (v_par + w), as in 1D. The energy flux is 3/2 p w (+ kinetic),
+/// the form in which evolve_pressure advects with the ExB drift.
 ///
 /// The operators are written in terms of Div_par, so the component works
 /// both on a grid in parallel length s_par (g_22 = 1, constant Theta) and on

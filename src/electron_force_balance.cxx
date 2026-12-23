@@ -9,7 +9,7 @@ using bout::globals::mesh;
 
 void ElectronForceBalance::transform_impl(GuardedOptions& state) {
 
-  if (state["fields"].isSet("phi")) {
+  if (!allow_phi and state["fields"].isSet("phi")) {
     // Here we use electron force balance to calculate the parallel electric field
     // rather than the electrostatic potential
     throw BoutException("Cannot calculate potential and use electron force balance\n");

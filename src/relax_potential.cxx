@@ -193,6 +193,9 @@ RelaxPotential::RelaxPotential(std::string name, Options& alloptions, Solver* so
                              / get<BoutReal>(alloptions["units"]["seconds"]);
   }
 
+  Curlb_B.covariant = false;
+  Curlb_B = 0.0; // Only read from the grid if diamagnetic is true
+
   if (diamagnetic) {
     // FIXME: The way transform_impl is currently written,
     // energy_source is set for neutral species with an explicit

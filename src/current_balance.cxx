@@ -1,0 +1,267 @@
+#include "../include/current_balance.hxx"
+
+#include "../include/component.hxx"
+#include "../include/guarded_options.hxx"
+#include "../include/hermes_utils.hxx"
+#include "../include/permissions.hxx"
+
+#include <bout/boutexception.hxx>
+#include <bout/constants.hxx>
+#include <bout/field3d.hxx>
+#include <bout/fv_ops.hxx>
+#include <bout/globals.hxx>
+#include <bout/mesh.hxx>
+#include <bout/options.hxx>
+#include <bout/output_bout_types.hxx>
+#include <bout/solver.hxx>
+#include <bout/sys/range.hxx>
+
+#include <cmath>
+#include <string>
+
+using bout::globals::mesh;
+
+CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* solver)
+    : NamedComponent(
+          name, {
+                    readWrite("fields:phi"),
+                    readOnly("species:e:density", Regions::Interior),
+                    readOnly("species:e:temperature", Regions::Interior),
+                    readOnly("species:e:AA"),
+                    readIfSet("species:{ions}:density", Regions::Interior),
+                    readIfSet("species:{ions}:velocity", Regions::Interior),
+                    readIfSet("species:{ions}:charge"),
+                    readWrite("species:e:velocity"),
+                    readWrite("species:e:momentum"),
+                    readWrite("species:e:energy_source"),
+                }) {
+  auto& options = alloptions[name];
+  const Options& units = alloptions["units"];
+  const BoutReal Nnorm = units["inv_meters_cubed"];
+  const BoutReal Tnorm = units["eV"];
+  const BoutReal rho_s0 = units["meters"];
+  const BoutReal Omega_ci = 1. / units["seconds"].as<BoutReal>();
+  const BoutReal Cs0 = rho_s0 * Omega_ci;
+
+  if (mesh->LocalNz != 1) {
+    throw BoutException("current_balance is only implemented for 2D (nz = 1)");
+  }
+
+  // Conductivity [S/m] -> normalised. j is in units of e Nnorm Cs0, and the
+  // electric field in Tnorm / rho_s0 [V/m]
+  const BoutReal sigma_norm = (SI::qe * Nnorm * Cs0) / (Tnorm / rho_s0);
+
+  capacitance = options["capacitance"]
+                    .doc("Capacitance per volume [F/m^3] in the relaxation of phi. Does "
+                         "not affect the steady state")
+                    .withDefault<BoutReal>(1e-3)
+                * Tnorm / (SI::qe * Nnorm);
+  if (!(capacitance > 0.0)) {
+    throw BoutException("current_balance: capacitance must be > 0");
+  }
+  sigma_perp = options["sigma_perp"]
+                   .doc("Anomalous perpendicular conductivity [S/m]")
+                   .withDefault(Field3D(1e-5))
+               / sigma_norm;
+
+  const BoutReal coulomb_log = options["coulomb_log"]
+                                   .doc("Coulomb logarithm in the parallel conductivity")
+                                   .withDefault<BoutReal>(14.0);
+  // Spitzer: sigma_par = 1.96 n e^2 tau_e / m_e, tau_e = 3.44e11 T^1.5 / (n log)
+  // with T in eV, n in m^-3 (singly charged ions)
+  sigma_factor = 1.96 * SQ(SI::qe) * 3.44e11 * std::pow(Tnorm, 1.5)
+                 / (coulomb_log * SI::Me) / sigma_norm;
+
+  thermal_coef = options["thermal_force"]
+                         .doc("Include the thermal force in Ohm's law?")
+                         .withDefault<bool>(true)
+                     ? 0.71
+                     : 0.0;
+  diagnose = options["diagnose"].doc("Save the current?").withDefault<bool>(false);
+
+  solver->add(phi, "phi");
+}
+
+void CurrentBalance::transform_impl(GuardedOptions& state) {
+  mesh->communicate(phi);
+
+  // Zero gradient into the targets. The sheath component sets its own boundary
+  // values in the state; these are only used for the perpendicular current
+  for (RangeIterator r = mesh->iterateBndryLowerY(); !r.isDone(); r++) {
+    for (int jy = 0; jy < mesh->ystart; jy++) {
+      phi(r.ind, jy, 0) = phi(r.ind, mesh->ystart, 0);
+    }
+  }
+  for (RangeIterator r = mesh->iterateBndryUpperY(); !r.isDone(); r++) {
+    for (int jy = mesh->yend + 1; jy < mesh->LocalNy; jy++) {
+      phi(r.ind, jy, 0) = phi(r.ind, mesh->yend, 0);
+    }
+  }
+  // Zero gradient, so no current, through the radial boundaries
+  for (int jy = 0; jy < mesh->LocalNy; jy++) {
+    if (mesh->firstX()) {
+      for (int jx = 0; jx < mesh->xstart; jx++) {
+        phi(jx, jy, 0) = phi(mesh->xstart, jy, 0);
+      }
+    }
+    if (mesh->lastX()) {
+      for (int jx = mesh->xend + 1; jx < mesh->LocalNx; jx++) {
+        phi(jx, jy, 0) = phi(mesh->xend, jy, 0);
+      }
+    }
+  }
+  set(state["fields"]["phi"], phi);
+
+  GuardedOptions allspecies = state["species"];
+  GuardedOptions electrons = allspecies["e"];
+  const Field3D Ne = GET_NOBOUNDARY(Field3D, electrons["density"]);
+  const Field3D Te = GET_NOBOUNDARY(Field3D, electrons["temperature"]);
+  const BoutReal Me = get<BoutReal>(electrons["AA"]);
+
+  const auto* coord = mesh->getCoordinates();
+  const auto& g_22 = coord->g_22();
+  const auto& dy = coord->dy();
+
+  // Ohm's law at cell faces between cells y and y + 1
+  auto current = [&](int x, int y) {
+    const BoutReal dl = 0.5 * (dy(x, y, 0) + dy(x, y + 1, 0)) * 0.5
+                        * (sqrt(g_22(x, y, 0)) + sqrt(g_22(x, y + 1, 0)));
+    const BoutReal n0 = floor(Ne(x, y, 0), 1e-5);
+    const BoutReal n1 = floor(Ne(x, y + 1, 0), 1e-5);
+    const BoutReal t0 = floor(Te(x, y, 0), 1e-5);
+    const BoutReal t1 = floor(Te(x, y + 1, 0), 1e-5);
+    const BoutReal t = 0.5 * (t0 + t1);
+    // Grad(pe) / ne = Grad(Te) + Te Grad(log ne): exact for a Boltzmann response
+    const BoutReal drive = (1. + thermal_coef) * (t1 - t0) + t * log(n1 / n0)
+                           - (phi(x, y + 1, 0) - phi(x, y, 0));
+    return sigma_factor * t * sqrt(t) * drive / dl;
+  };
+
+  j_ylow = zeroFrom(phi);
+  j_yhigh = zeroFrom(phi);
+  Field3D jpar = zeroFrom(phi);
+  Field3D heating = zeroFrom(phi);
+  for (int x = mesh->xstart; x <= mesh->xend; x++) {
+    const bool open = !mesh->periodicY(x);
+    for (int y = mesh->ystart; y <= mesh->yend; y++) {
+      const bool lower_target = open and mesh->firstY(x) and (y == mesh->ystart);
+      const bool upper_target = open and mesh->lastY(x) and (y == mesh->yend);
+      if (!lower_target) {
+        j_ylow(x, y, 0) = current(x, y - 1);
+      }
+      if (!upper_target) {
+        j_yhigh(x, y, 0) = current(x, y);
+      }
+      // Cell centre. Next to a target, use the value at the interior face:
+      // the target current is set by the sheath in finally()
+      jpar(x, y, 0) = lower_target ? j_yhigh(x, y, 0)
+                      : upper_target
+                          ? j_ylow(x, y, 0)
+                          : 0.5 * (j_ylow(x, y, 0) + j_yhigh(x, y, 0));
+      const BoutReal t = floor(Te(x, y, 0), 1e-5);
+      heating(x, y, 0) = SQ(jpar(x, y, 0)) / (sigma_factor * t * sqrt(t));
+    }
+  }
+
+  // Electron velocity from the current
+  Field3D flow = -jpar;
+  for (auto& kv : allspecies.getChildren()) {
+    if (identifySpeciesType(kv.first) != SpeciesType::ion) {
+      continue;
+    }
+    GuardedOptions species = allspecies[kv.first];
+    if (!(species.isSet("density") and species.isSet("velocity"))) {
+      continue;
+    }
+    flow += get<BoutReal>(species["charge"])
+            * GET_NOBOUNDARY(Field3D, species["density"])
+            * GET_NOBOUNDARY(Field3D, species["velocity"]);
+  }
+  Field3D Ve = flow / floor(Ne, 1e-5);
+  mesh->communicate(Ve);
+  Ve.applyBoundary("neumann");
+  set(electrons["velocity"], Ve);
+  set(electrons["momentum"], Me * Ne * Ve);
+  add(electrons["energy_source"], heating);
+}
+
+void CurrentBalance::finally(const Options& state) {
+  const Options& allspecies = state["species"];
+  const auto* coord = mesh->getCoordinates();
+  const auto& J = coord->J();
+  const auto& g_22 = coord->g_22();
+  const auto& dy = coord->dy();
+
+  // Current through the targets, with the velocities set by the sheath
+  auto target_current = [&](int x, int y, int yg) {
+    BoutReal result = 0.0;
+    for (const auto& kv : allspecies.getChildren()) {
+      const Options& species = kv.second;
+      if (!(species.isSet("charge") and species.isSet("density")
+            and species.isSet("velocity"))) {
+        continue;
+      }
+      const BoutReal Z = get<BoutReal>(species["charge"]);
+      if (std::abs(Z) < 1e-5) {
+        continue;
+      }
+      const Field3D N = get<Field3D>(species["density"]);
+      const Field3D V = get<Field3D>(species["velocity"]);
+      result += Z * 0.5 * (N(x, y, 0) + N(x, yg, 0)) * 0.5 * (V(x, y, 0) + V(x, yg, 0));
+    }
+    return result;
+  };
+  for (RangeIterator r = mesh->iterateBndryLowerY(); !r.isDone(); r++) {
+    j_ylow(r.ind, mesh->ystart, 0) =
+        target_current(r.ind, mesh->ystart, mesh->ystart - 1);
+  }
+  for (RangeIterator r = mesh->iterateBndryUpperY(); !r.isDone(); r++) {
+    j_yhigh(r.ind, mesh->yend, 0) = target_current(r.ind, mesh->yend, mesh->yend + 1);
+  }
+
+  // Div(b j_par), with the same face areas as FV::Div_par_mod
+  Field3D divj = zeroFrom(phi);
+  for (int x = mesh->xstart; x <= mesh->xend; x++) {
+    for (int y = mesh->ystart; y <= mesh->yend; y++) {
+      auto area = [&](int ya) {
+        return 0.5
+               * (J(x, y, 0) / sqrt(g_22(x, y, 0)) + J(x, ya, 0) / sqrt(g_22(x, ya, 0)));
+      };
+      divj(x, y, 0) = (j_yhigh(x, y, 0) * area(y + 1) - j_ylow(x, y, 0) * area(y - 1))
+                      / (J(x, y, 0) * dy(x, y, 0));
+    }
+  }
+
+  // C dphi/dt = -Div(j_par b - sigma_perp Grad_perp(phi)). At a target phi rises
+  // until the electron current into the sheath balances the ion current
+  ddt(phi) = (FV::Div_a_Grad_perp(sigma_perp, phi) - divj) / capacitance;
+}
+
+void CurrentBalance::outputVars(Options& state) {
+  const auto Nnorm = get<BoutReal>(state["Nnorm"]);
+  const auto Tnorm = get<BoutReal>(state["Tnorm"]);
+  const auto Cs0 = get<BoutReal>(state["Cs0"]);
+
+  state["phi"].setAttributes({{"time_dimension", "t"},
+                              {"units", "V"},
+                              {"conversion", Tnorm},
+                              {"standard_name", "potential"},
+                              {"long_name", "plasma potential"},
+                              {"source", "current_balance"}});
+  if (diagnose) {
+    set_with_attrs(state["jpar_ylow"], j_ylow,
+                   {{"time_dimension", "t"},
+                    {"units", "A m^-2"},
+                    {"conversion", SI::qe * Nnorm * Cs0},
+                    {"standard_name", "parallel current"},
+                    {"long_name", "Parallel current at the lower y cell face"},
+                    {"source", "current_balance"}});
+    set_with_attrs(state["jpar_yhigh"], j_yhigh,
+                   {{"time_dimension", "t"},
+                    {"units", "A m^-2"},
+                    {"conversion", SI::qe * Nnorm * Cs0},
+                    {"standard_name", "parallel current"},
+                    {"long_name", "Parallel current at the upper y cell face"},
+                    {"source", "current_balance"}});
+  }
+}

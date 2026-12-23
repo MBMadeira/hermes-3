@@ -61,6 +61,12 @@ EvolveMomentum::EvolveMomentum(std::string name, Options& alloptions, Solver* so
   poloidal_flows =
       options["poloidal_flows"].doc("Include poloidal ExB flow").withDefault<bool>(true);
 
+  parallel_electric_force =
+      options["parallel_electric_force"]
+          .doc("Include the force -Z N Grad_par(phi) if phi is set? Set to false if the "
+               "force comes from electron_force_balance (allow_phi = true)")
+          .withDefault<bool>(true);
+
   hyper_z = options["hyper_z"].doc("Hyper-diffusion in Z").withDefault(-1.0);
 
   V.setBoundary(std::string("V") + name);
@@ -160,12 +166,14 @@ void EvolveMomentum::finally(const Options& state) {
 
       const Field3D phi = get<Field3D>(state["fields"]["phi"]);
 
-      ddt(NV) = -Div_n_bxGrad_f_B_XPPM(NV, phi, bndry_flux, poloidal_flows,
-                                       true); // ExB drift
+      // ExB drift. Note: positive = false because momentum can be negative
+      ddt(NV) = -Div_n_bxGrad_f_B_XPPM(NV, phi, bndry_flux, poloidal_flows, false);
 
       // Parallel electric field
       // Force density = - Z N ∇ϕ
-      ddt(NV) -= Z * N * Grad_par(phi);
+      if (parallel_electric_force) {
+        ddt(NV) -= Z * N * Grad_par(phi);
+      }
 
       if (state["fields"].isSet("Apar")) {
         // Include a correction term for electromagnetic simulations

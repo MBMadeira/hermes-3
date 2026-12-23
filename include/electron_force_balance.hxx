@@ -34,6 +34,10 @@ struct ElectronForceBalance : public NamedComponent<ElectronForceBalance> {
     diagnose = options["diagnose"]
                    .doc("Save additional output diagnostics")
                    .withDefault<bool>(false);
+    allow_phi = options["allow_phi"]
+                    .doc("Allow use with a potential (e.g. current_balance)? The ions "
+                         "must then set parallel_electric_force = false")
+                    .withDefault<bool>(false);
   }
 
   /// Save output diagnostics
@@ -42,7 +46,8 @@ struct ElectronForceBalance : public NamedComponent<ElectronForceBalance> {
   static constexpr auto type = "electron_force_balance";
 
 private:
-  bool diagnose; ///< Output additional fields
+  bool diagnose;  ///< Output additional fields
+  bool allow_phi; ///< Allow the electrostatic potential to be set?
 
   Field3D Epar; ///< Parallel electric field
 

@@ -81,6 +81,7 @@ set(HERMES_SOURCES
     src/neutral_mixed.cxx
     src/neutral_full_velocity.cxx
     src/electromagnetic.cxx
+    src/current_balance.cxx
     src/electron_force_balance.cxx
     src/evolve_density.cxx
     src/evolve_energy.cxx
@@ -145,6 +146,7 @@ set(HERMES_SOURCES
     include/diamagnetic_drift.hxx
     include/div_ops.hxx
     include/electromagnetic.hxx
+    include/current_balance.hxx
     include/electron_force_balance.hxx
     include/evolve_density.hxx
     include/evolve_energy.hxx

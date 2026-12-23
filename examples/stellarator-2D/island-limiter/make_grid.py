@@ -1,6 +1,6 @@
 """2D grid for a model 5/5 magnetic island, symmetric along the O-point line.
 
-    python3 make_grid.py nx ny rho_limiter out.nc     (nx without guard cells)
+    python3 make_grid.py nx ny rho_limiter out.nc [drift]     (nx without guard cells)
 
 x = island helical flux H [T m^2], y = angle about the O-point, z = angle along
 the O-point line (nz = 1). The limiter (both target faces) is at angle 0, the
@@ -12,11 +12,15 @@ Also writes the plasma sources (0.3 MW, half to ions and half to electrons, and
 2e20 ions/s), over the core-facing half of the outer boundary, and a zero
 curvature vector.
 
+drift (default 1) multiplies the strength of the ExB drift: g23 is multiplied and
+g_23 divided by it, which leaves everything except the drift unchanged.
+
 The angle is not orthogonal to the flux surfaces. The g12 metric term is
 neglected (g12 = 0), because the anomalous diffusion operator does not have it.
 """
 import sys, numpy as np, netCDF4 as nc
 nx,ny,rl,out=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3]),sys.argv[4]
+drift=float(sys.argv[5]) if len(sys.argv)>5 else 1.0
 R0,rs,Bt,W2=5.5,0.5,2.5,0.05; m=5; Th=1e-3
 xm=Bt*rs*W2; s=Th*R0/rs/xm; d=s*xm**2/4
 r0,r1=0.12,0.97; NX=nx+4
@@ -45,6 +49,7 @@ for i in range(NX):
     V['J'][i]=J; V['g11'][i]=g11; V['g_11'][i]=1/g11; V['g22'][i]=1/h**2; V['g_22'][i]=(J*B)**2
     V['g33'][i]=B**2/(R0*Bpm)**2; V['g_33'][i]=R0**2; V['g23'][i]=-Bt/(h*Bpm*R0); V['g_23'][i]=Bt*h*R0/Bpm
     V['Bxy'][i]=B; V['hthe'][i]=h; V['Bpxy'][i]=Bpm; V['Rxy'][i]=R0+X.reshape(-1)[nf//2:-1:nf]; V['Zxy'][i]=Y.reshape(-1)[nf//2:-1:nf]
+V['g23']*=drift; V['g_23']/=drift
 ix=2+int(np.argmin(abs(rho_e-rl)))
 D=nc.Dataset(out,'w'); D.createDimension('x',NX); D.createDimension('y',ny)
 for k,v in dict(nx=NX,ny=ny,ixseps1=ix,ixseps2=ix,jyseps1_1=-1,jyseps2_1=ny//2-1,jyseps1_2=ny//2-1,jyseps2_2=ny-1,ny_inner=ny//2,y_boundary_guards=0).items():
