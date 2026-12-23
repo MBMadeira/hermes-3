@@ -1,0 +1,109 @@
+# 2D island SOL, symmetric along the O-point line: D+ and e with neutrals and
+# recycling, no drifts. See README.md. Run from the directory above:
+#     python3 make_grid.py 32 64 0.6 island_32x64.nc
+#     hermes-3 -d recycling
+
+nout = 100
+timestep = 5e6
+MZ = 1
+
+[mesh]
+file = island_32x64.nc
+extrapolate_y = false
+
+[mesh:paralleltransform]
+type = identity
+
+[solver]
+type = snes
+snes_type = newtonls
+ksp_type = fgmres
+pc_type = lu
+max_nonlinear_iterations = 10
+atol = 1e-3
+rtol = 1e-5
+stol = 1e-12
+maxf = 2000
+maxl = 260
+matrix_free_operator = false
+lag_jacobian = 3
+timestep = 0.1
+max_snes_failures = 20
+scale_vars = true
+target_its = 100
+kP = 0.233
+kI = 0.133
+diagnose = true
+
+
+[petsc]
+pc_factor_mat_solver_type = mumps
+
+[hermes]
+components = (d+, d, e, sound_speed, sheath_boundary_simple, braginskii_collisions, braginskii_friction, braginskii_heat_exchange, reactions, electron_force_balance, braginskii_conduction, recycling)
+normalise_metric = true
+Nnorm = 1e19
+Bnorm = 2.5
+Tnorm = 100
+
+[sound_speed]
+
+[sheath_boundary_simple]
+
+[d+]
+type = evolve_density, evolve_momentum, evolve_pressure, anomalous_diffusion
+AA = 2
+charge = 1
+anomalous_D = 1
+anomalous_chi = 3
+anomalous_nu = 1
+thermal_conduction = true
+bndry_flux = false
+diagnose = true
+recycle_as = d
+target_recycle = true
+target_recycle_multiplier = 0.95
+target_recycle_energy = 3
+
+[Nd+]
+function = 1
+bndry_all = neumann
+
+[Pd+]
+function = 0.5
+bndry_all = neumann
+
+[NVd+]
+function = 0
+bndry_all = neumann
+
+[e]
+type = quasineutral, evolve_pressure, zero_current, anomalous_diffusion
+AA = 1/1836
+charge = -1
+anomalous_D = 1
+anomalous_chi = 3
+thermal_conduction = true
+bndry_flux = false
+diagnose = true
+
+[Pe]
+function = 0.5
+bndry_all = neumann
+
+[d]
+type = neutral_mixed
+AA = 2
+diagnose = true
+
+[Nd]
+function = 0.001
+
+[Pd]
+function = 0.0001
+
+[recycling]
+species = d+
+
+[reactions]
+type = (d + e -> d+ + 2e, d + d+ -> d+ + d, d+ + e -> d)
