@@ -77,9 +77,9 @@ field gives the mirror image to rounding error, without the anomalous viscosity.
 | Case | Grid | Plasma time | Wall time |
 |---|---|---|---|
 | `low`, `standard`, `high`, `-recycling` | 32 x 64 | 84 ms, steady | 3-6 min |
-| `standard-exb`, full drift | 32 x 64 | 6.7 ms, steady | 15 min |
-| `low-exb`, full drift | 32 x 64 | 8.8 ms, steady | 15 min |
-| `high-exb`, full drift | 32 x 64 | 3.1 ms, within about 5% of steady | 1 h, partly on two cores |
+| `standard-exb`, full drift | 32 x 64 | 6.7 ms, steady | 28 min |
+| `low-exb`, full drift | 32 x 64 | 8.8 ms, steady | 16 min |
+| `high-exb`, full drift | 32 x 64 | 3.2 ms, within about 5% of steady | 65 min, partly on two cores |
 | Test island, `recycling` (reference BLAS) | 32 x 64 | 1.3 s, steady | 19 min |
 | Test island, `recycling` from the coarse state (reference BLAS) | 64 x 128 | 21 ms | about 13 min |
 
