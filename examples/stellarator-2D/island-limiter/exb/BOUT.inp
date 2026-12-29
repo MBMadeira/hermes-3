@@ -1,7 +1,8 @@
-# WORK IN PROGRESS. 2D island SOL with recycling and the ExB drift of a
-# self-consistent potential. Works at up to about 30% of the drift strength and
-# has not reached a steady state. See README.md.
-#     python3 make_grid.py 32 64 0.6 island_32x64_drift0.3.nc 0.3
+# 2D island SOL with recycling and the ExB drift of a self-consistent potential.
+# For W7-X cases use make_case.py, which sets the density and temperature outside
+# the island. As it stands, with a source and nothing set outside, this input works
+# up to about 30% of the drift strength and reaches no steady state. See README.md.
+#     python3 make_grid.py 32 64 island_32x64_drift0.3.nc --drift 0.3
 #     python3 add_potential.py recycling/BOUT.restart.0.nc island_32x64_drift0.3.nc exb/BOUT.restart.0.nc
 #     hermes-3 -d exb restart
 

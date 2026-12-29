@@ -1,28 +1,52 @@
-"""2D grid for a model 5/5 magnetic island, symmetric along the O-point line.
+"""2D grid for a model W7-X divertor island, symmetric along the O-point line.
 
-    python3 make_grid.py nx ny rho_limiter out.nc [drift]     (nx without guard cells)
+    python3 make_grid.py nx ny out.nc [--config model|low|standard|high]
+                         [--drift f] [--no-sources] [--limiter rho]
 
-x = island helical flux H [T m^2], y = angle about the O-point, z = angle along
-the O-point line (nz = 1). The limiter (both target faces) is at angle 0, the
-outward side; surfaces inside radius rho_limiter are closed. The grid covers
-12-97% of the island radius: the small hole at the O-point replaces boundary
-conditions across the axis, and the separatrix itself is singular.
+nx, ny: cells without guards. x = island helical flux H [T m^2], y = angle about
+the O-point, z = angle along the O-point line. The limiter (both target faces) is
+at angle 0, the outward side; surfaces inside radius rho (--limiter) are closed.
+The grid covers 12-97% of the island radius: the small hole at the O-point replaces
+boundary conditions across the axis, and the separatrix itself is singular.
 
-Also writes the plasma sources (0.3 MW, half to ions and half to electrons, and
-2e20 ions/s), over the core-facing half of the outer boundary, and a zero
-curvature vector.
+--config sets the poloidal mode number m, the half width of the island [m], the
+largest field line pitch and the closed fraction of the radius (see CONFIGS).
+"model" is the island of the first tests: 5/5, wide, with the pitch of low iota.
 
-drift (default 1) multiplies the strength of the ExB drift: g23 is multiplied and
-g_23 divided by it, which leaves everything except the drift unchanged.
+--drift multiplies the strength of the ExB drift: g23 is multiplied and g_23
+divided by it, which leaves everything except the drift unchanged.
+
+Writes plasma sources (0.3 MW, half to ions and half to electrons, and 2e20
+ions/s) over the core-facing half of the outer boundary, unless --no-sources: use
+that with density and temperature set at the outer boundary. Also writes a zero
+curvature vector, and the zShift and ShiftAngle needed for 3D (nz > 1) runs.
 
 The angle is not orthogonal to the flux surfaces. The g12 metric term is
 neglected (g12 = 0), because the anomalous diffusion operator does not have it.
 """
-import sys, numpy as np, netCDF4 as nc
-nx,ny,rl,out=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3]),sys.argv[4]
-drift=float(sys.argv[5]) if len(sys.argv)>5 else 1.0
-R0,rs,Bt,W2=5.5,0.5,2.5,0.05; m=5; Th=1e-3
-xm=Bt*rs*W2; s=Th*R0/rs/xm; d=s*xm**2/4
+import argparse
+import numpy as np, netCDF4 as nc
+# m: islands around the poloidal circumference. W2: half width. Th: largest pitch,
+# chosen so that the circuit average at 73% radius is that of field line tracing in
+# the vacuum field, 1.04e-3 (low iota) and 2.4e-3 (standard), and for high iota
+# 1.9 times standard, the ratio of the EMC3-Eirene values 0.0073 and 0.0038 [1].
+# rs: effective minor radius, larger than the real one so that the length of an
+# island circuit is close to the traced one (low iota 711 m, standard 530 m).
+# Widths and closed fractions are read off published Poincare plots [2, 3]; the
+# high iota ones are the least certain.
+# [1] DPG/EPS 2026 poster 2.065, https://plan.events.mpg.de/event/187/contributions/2682/
+# [2] Hammond et al. PPCF 61 (2019) 125001  [3] Flom et al. arXiv:2312.01240
+CONFIGS={'model':dict(m=5,W2=0.05,Th=1.0e-3,rl=0.6,rs=0.5), 'low':dict(m=6,W2=0.045,Th=None,mean=1.04e-3,rl=0.35,rs=0.65),
+         'standard':dict(m=5,W2=0.037,Th=None,mean=2.4e-3,rl=0.35,rs=0.65), 'high':dict(m=4,W2=0.025,Th=None,mean=4.6e-3,rl=0.35,rs=0.65)}
+p=argparse.ArgumentParser(); p.add_argument('nx',type=int); p.add_argument('ny',type=int); p.add_argument('out')
+p.add_argument('--config',default='model',choices=CONFIGS); p.add_argument('--drift',type=float,default=1.0)
+p.add_argument('--no-sources',action='store_true'); p.add_argument('--limiter',type=float)
+o=p.parse_args(); nx,ny,out,drift=o.nx,o.ny,o.out,o.drift
+c=CONFIGS[o.config]; m,W2=c['m'],c['W2']; rl=o.limiter if o.limiter else c['rl']
+R0,rs,Bt=5.5,c['rs'],2.5
+xm=Bt*rs*W2
+def strength(Th): s=Th*R0/rs/xm; return s, s*xm**2/4
+Th=c['Th'] or 1e-3; s,d=strength(Th)
 r0,r1=0.12,0.97; NX=nx+4
 rho_e=np.linspace(r0,r1,nx+1); rho=np.concatenate([[0,0],.5*(rho_e[1:]+rho_e[:-1]),[0,0]])
 rho[:2]=rho[2]; rho[-2:]=rho[-3]
@@ -37,6 +61,10 @@ def contour(r,th):
     for _ in range(60):
         mid=.5*(lo+hi); g=f(mid)>0; hi=np.where(g,mid,hi); lo=np.where(g,lo,mid)
     q=.5*(lo+hi); return q*c, q*si
+if c['Th'] is None:  # The pitch scales with Th: set the circuit average
+    u,v=contour(0.73,th); dl=np.hypot(np.diff(u*W2),np.diff(v*np.pi/m*rs)); um,vm=.5*(u[1:]+u[:-1]),.5*(v[1:]+v[:-1])
+    pitch=np.hypot(s*xm*um*Bt*rs, m*d*np.sin(np.pi*vm)/rs)/R0/Bt
+    Th*=c['mean']/(dl.sum()/(dl/pitch).sum()); s,d=strength(Th); dH*=Th/1e-3; dx*=Th/1e-3
 V={k:np.zeros((NX,ny)) for k in "J g11 g22 g33 g12 g13 g23 g_11 g_22 g_33 g_12 g_13 g_23 Bxy hthe Bpxy Rxy Zxy".split()}
 dy=2*np.pi/ny
 for i in range(NX):
@@ -58,10 +86,13 @@ for k,v in V.items(): D.createVariable(k,'f8',('x','y'))[:]=v
 D.createVariable('dx','f8',('x','y'))[:]=dx[:,None]*np.ones(ny); D.createVariable('dy','f8',('x','y'))[:]=dy
 vc=2*np.pi*V['J']*dx[:,None]*dy; yc=.5*(ye[1:]+ye[:-1]).reshape(ny,nf).mean(1); tc=th[:-1].reshape(ny,nf).mean(1)
 shape=np.exp(-((r1-rho[:,None])/0.06)**2)*np.where(np.cos(tc)<0,np.cos(tc)**2,0)[None,:]; shape[:2]=0;shape[-2:]=0
-shape/= (shape*vc)[2:-2].sum(); P,S=0.3e6,2e20
+shape/= (shape*vc)[2:-2].sum(); P,S=(0,0) if o.no_sources else (0.3e6,2e20)
 for k,q in {'Nd+_src':S,'Pd+_src':P/2*2/3,'Pe_src':P/2*2/3}.items(): D.createVariable(k,'f8',('x','y'))[:]=q*shape
 for k in ('bxcvx','bxcvy','bxcvz'): D.createVariable(k,'f8',('x','y'))[:]=0.
+nu=V['g_23']*drift/R0**2  # dz/dy along the field
+z0=np.zeros((NX,ny)); z0[:,1:]=np.cumsum(.5*(nu[:,1:]+nu[:,:-1])*dy,1); D.createVariable('zShift','f8',('x','y'))[:]=z0+.5*nu[:,:1]*dy
+D.createVariable('ShiftAngle','f8',('x',))[:]=nu.sum(1)*dy
 D.createVariable('rho','f8',('x',))[:]=rho; D.close()
 L=(V['J']*V['Bxy']).sum(1)*dy
 vol=2*np.pi*(V['J']*dx[:,None]*dy)[2:-2]
-print("ixsep",ix,"circuit length m",L[[2,ix,-3]].round(0),"volume m3",vol.sum().round(2),"outer 2 cells, half:",vol[-2:,ny//4:3*ny//4].sum().round(4))
+print(o.config,"largest pitch %.2e"%Th,"ixsep",ix,"circuit length m",L[[2,ix,NX//2,-3]].round(0),"volume m3",vol.sum().round(2),"outer 2 cells, half:",vol[-2:,ny//4:3*ny//4].sum().round(4))

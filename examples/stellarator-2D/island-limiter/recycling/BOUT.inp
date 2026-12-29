@@ -1,6 +1,6 @@
 # 2D island SOL, symmetric along the O-point line: D+ and e with neutrals and
 # recycling, no drifts. See README.md. Run from the directory above:
-#     python3 make_grid.py 32 64 0.6 island_32x64.nc
+#     python3 make_grid.py 32 64 island_32x64.nc
 #     hermes-3 -d recycling
 
 nout = 100
