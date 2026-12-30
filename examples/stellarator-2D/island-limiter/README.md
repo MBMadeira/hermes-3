@@ -3,8 +3,10 @@
 Work in progress. Extends the 1D island models in `examples/stellarator-1D` to
 two dimensions: radius from the island O-point (x) and angle around it (y), with
 symmetry along the O-point line. The island is treated like a tokamak with a
-large limiter: closed surfaces around the O-point, open ones ending on two target
-faces. Plasma enters through the outer boundary, on the core-facing half: either
+large limiter: closed surfaces around the O-point, open ones ending on a target.
+For the W7-X cases the target is a flat plate across the wall side of the island,
+with nothing behind it, so each open surface ends on either side of the O-point.
+Plasma enters through the outer boundary, on the core-facing half: either
 from a source next to it, or from a density and temperature set outside it.
 
 | File | Purpose |
@@ -19,10 +21,14 @@ from a source next to it, or from a density and temperature set outside it.
 
 ## Running
 
-    python3 make_case.py standard      # or low, high
-    hermes-3 -d standard-recycling
-    python3 add_potential.py standard-recycling/BOUT.restart.0.nc standard-exb/grid.nc standard-exb/BOUT.restart.0.nc
-    hermes-3 -d standard-exb restart
+    python3 make_case.py standard --density high     # or low
+    hermes-3 -d standard-highdens-recycling
+    python3 add_potential.py standard-highdens-recycling/BOUT.restart.0.nc standard-highdens-exb/grid.nc standard-highdens-exb/BOUT.restart.0.nc 0.15
+    hermes-3 -d standard-highdens-exb restart
+
+`make_case.py low|standard|high` without `--density` sets up low iota, standard and
+high iota at intermediate density. The low density case converges with the drift at
+30% of its strength (`--drift 0.3`), not at 60% or 100%.
 
 Needs PETSc with MUMPS. An optimised BLAS (OpenBLAS) makes the matrix
 factorisation about 8 times faster than the reference one. `--drift 0.3` sets the
@@ -38,7 +44,27 @@ case directory, and run it with `restart` after
 
     python3 refine_restart.py recycling/BOUT.restart.0.nc fine/BOUT.restart.0.nc 64 128
 
+## Target
+
+Real W7-X targets are ten separate modules. The model spreads them along the O-line:
+a surface always ends where it meets the plate. The plate is at 35% of the island half
+width outside the O-point (`--limiter`). For standard this gives field lines of 240 to
+360 m from target to target, against 350-440 m from field line tracing with target
+positions inferred from published connection lengths.
+`--target radial` is the earlier geometry, a thin plate from near the O-point outwards
+with plasma on both faces. It is far from W7-X.
+
 ## Plasma outside the island
+
+The density scan in standard, from the helium beam [1]: line-averaged density 0.7e19
+m^-3 at 1 MW and 6e19 m^-3 at 4 MW, D = 0.2 and chi = 1.5 m^2/s as in [1].
+
+| `--density` | Core side | Wall side |
+|---|---|---|
+| `low` | 2.4e18 m^-3, 110 eV (extrapolated from 1.7e18 m^-3, 74 eV at 2 cm) | zero gradient |
+| `high` | 5e19 m^-3, 36 eV (extrapolated in Te from 29 eV at 2 cm) | zero gradient |
+
+At intermediate density:
 
 Density and temperature (Te = Ti) at the outer boundary, read by eye from published
 figures at 3-5 MW and line-averaged densities of about 3e19 m^-3. Treat them as good
@@ -72,41 +98,49 @@ D = 0.5 and chi = 1.5 m^2/s, as in many EMC3-Eirene runs.
 Checks (32 x 64, 30% drift): the particle balance closes to 3e-4; reversing the
 field gives the mirror image to rounding error, without the anomalous viscosity.
 
-## Timings (one slow cloud core)
+## Results in standard, 32 x 64
 
-| Case | Grid | Plasma time | Wall time |
-|---|---|---|---|
-| `low`, `standard`, `high`, `-recycling` | 32 x 64 | 84 ms, steady | 3-6 min |
-| `standard-exb`, full drift | 32 x 64 | 6.7 ms, steady | 28 min |
-| `low-exb`, full drift | 32 x 64 | 8.8 ms, steady | 16 min |
-| `high-exb`, full drift | 32 x 64 | 3.2 ms, within about 5% of steady | 65 min, partly on two cores |
-| Test island, `recycling` (reference BLAS) | 32 x 64 | 1.3 s, steady | 19 min |
-| Test island, `recycling` from the coarse state (reference BLAS) | 64 x 128 | 21 ms | about 13 min |
+| | `low`, D = 1, chi = 3 | `high`, D = 0.2, chi = 1.5 |
+|---|---|---|
+| Drift strength | 30% | 100% |
+| Plasma time | 7 ms, steady | 25 ms, steady |
+| Target flux without drift, each side [1/s, one island] | 2.9e20 | 8.2e21 |
+| Target flux with drift, the two sides | 2.2e20, 4.7e18 | 4.1e21, 3.2e21 |
+| Target Te without drift, each side [eV] | 92 | 6 |
+| Target Te with drift, the two sides | 83, 46 | 13, 11 |
 
-Turbulence is a different matter. A 3D electromagnetic drift-reduced model
-(`vorticity`, `electromagnetic` with flutter, no neutrals, no curvature) on
-64 x 32 x 64 cells of the standard island needs about 2.7 evaluations of the
-right-hand side per ion gyro-time with 20-30% fluctuations, and 4.4 microseconds per
-cell each: about 0.8 core hours per millisecond and thousand cells. With nz = 1 there is
-no turbulence, because `vorticity` inverts the Laplacian in x and z only.
+The low density case is made with `--density low --D 1 --chi 3 --drift 0.3`. With
+D = 0.2 its timestep stays at 10-20 microseconds and it was not run to steady state.
+
+`current_balance` before December 30, 2026 let a perpendicular current through the
+targets that the sheath did not see. Results with drift from before then are wrong; the
+total target current was off by about 10% of the ion current in the cases checked.
+
+Without drift each case takes 5-10 minutes on one slow cloud core.
+
+## Turbulence
+
+`current_balance` has no turbulence. With one point along the O-line, `vorticity` can
+have it only with `split_n0 = true` (otherwise its Laplacian has no y derivatives), on a
+grid that resolves about 0.5 mm in y, and only with fluctuations that do not vary along
+the O-line. Such fluctuations cannot follow the field, so filaments are missing.
+A 3D electromagnetic model (`vorticity`, `electromagnetic` with flutter, no neutrals, no
+curvature) on 64 x 32 x 64 cells needs about 2.7 evaluations of the right-hand side per
+1/Omega_ci with 20-30% fluctuations, and 4.4 microseconds per cell each: about 0.8 core
+hours per millisecond and thousand cells.
 
 ## Known limitations
 
-- The plasma outside the island has to be set. With a source and a floating edge
-  (the test island) the ExB inflow through the outer boundary grows without limit
-  after about 6 ms, already at 30% of the drift strength.
-- Where the drift points away from a target, w reaches 12 (standard) to 35 (low
-  iota) sound speeds in a cell or two at the limiter tip, where the potential falls
-  from the last closed surface to the target.
-- The timestep of the drift case falls to a fraction of a microsecond when the wall
-  side is thin and the closed surfaces hot (high iota with 1e18 m^-3 outside).
-- The power is low. Without drift, 0.15 MW (low iota), 0.2 MW (standard) and 0.35 MW
-  (high iota) enter through the core side of all islands, against
-  2-5 MW of heating in the experiments. The outermost 3% of the island, next to the
-  separatrix, is not in the grid.
-- The potential has zero gradient at the outer boundary, so the radial electric field
-  of the confined plasma does not act on the island. The drift speeds are of order
-  0.1 km/s and at most 0.8 km/s; measured ones are 1-3 km/s [1].
+- Next to the limiter tip and on the target from which the drift points away, w is
+  several to tens of sound speeds. The plasma there is emptied, and this is what stops
+  the low density case at full drift strength.
+- The core side of the island is too hot, and Te is not hollow as measured at low
+  density. There are no impurities.
+- The power is low: without drift 0.2 MW (low density) and 0.65 MW (high density) enter
+  through the core side of the five islands, against 1 and 4 MW of heating. The outermost
+  3% of the island, next to the separatrix, is not in the grid.
+- The potential has zero gradient at the outer boundary, so the radial electric field of
+  the confined plasma does not act on the island.
 - On closed surfaces the radial electric field relaxes to zero (no diamagnetic or
   neoclassical currents). No curvature drift.
 - The anomalous viscosity (`Div_a_Grad_perp_upwind_flows`) takes the density from

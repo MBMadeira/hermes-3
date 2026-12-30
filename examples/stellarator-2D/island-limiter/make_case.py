@@ -55,6 +55,9 @@ if o.density and o.config != "standard":
 values = SCAN[o.density] if o.density else VALUES[o.config]
 D = o.D or (0.2 if o.density else 0.5)
 (nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
+# Anomalous perpendicular conductivity [S/m]: larger at high density, as for an ion
+# viscosity. With 3e-2 the high density case does not converge at the target
+sigma = 0.15 if o.density == "high" else 0.03
 name = o.config + (f"-{o.density}dens" if o.density else "")
 
 
@@ -87,6 +90,7 @@ for case in ("recycling", "exb"):
         assert n == 1, sec
     t = re.sub(r"(?m)^anomalous_D = .*", f"anomalous_D = {D}", t)
     t = re.sub(r"(?m)^anomalous_chi = .*", f"anomalous_chi = {o.chi}", t)
+    t = t.replace("sigma_perp = 3e-2", f"sigma_perp = {sigma}")
     if "lag_limiter_gradient" not in t:
         t = t.replace("type = neutral_mixed", "type = neutral_mixed\nlag_limiter_gradient = true")
     t = re.sub(r"(?m)^nout = .*\ntimestep = .*",
@@ -96,5 +100,5 @@ for case in ("recycling", "exb"):
 a = name
 print(f"""
 hermes-3 -d {a}-recycling
-python3 {os.path.relpath(here)}/add_potential.py {a}-recycling/BOUT.restart.0.nc {a}-exb/grid.nc {a}-exb/BOUT.restart.0.nc
+python3 {os.path.relpath(here)}/add_potential.py {a}-recycling/BOUT.restart.0.nc {a}-exb/grid.nc {a}-exb/BOUT.restart.0.nc {sigma}
 hermes-3 -d {a}-exb restart""")
