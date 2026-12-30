@@ -180,6 +180,56 @@ private:
   std::shared_ptr<FieldGenerator> gen; // Generator
 };
 
+/// A fixed value on one part of a boundary and zero gradient on the rest:
+///
+///   bndry_xout = partial_dirichlet(value, weight)
+///
+/// Both arguments are expressions. weight is 1 where the value is set and 0 where
+/// the gradient is zero; in between the two guard cell values are mixed.
+class PartialDirichletBoundary : public BoundaryOp {
+public:
+  PartialDirichletBoundary() = default;
+  PartialDirichletBoundary(BoundaryRegion* region, std::shared_ptr<FieldGenerator> v,
+                           std::shared_ptr<FieldGenerator> w)
+      : BoundaryOp(region), value(std::move(v)), weight(std::move(w)) {}
+
+  using BoundaryOp::clone;
+  BoundaryOp* clone(BoundaryRegion* region, const std::list<std::string>& args) override {
+    if (args.size() != 2) {
+      throw BoutException("partial_dirichlet needs two arguments: value and weight");
+    }
+    return new PartialDirichletBoundary(region, FieldFactory::get()->parse(args.front()),
+                                        FieldFactory::get()->parse(args.back()));
+  }
+
+  void apply(Field3D& f) override {
+    Mesh* mesh = bndry->localmesh;
+    ASSERT1(mesh == f.getMesh());
+    ASSERT1(f.getLocation() == CELL_CENTRE);
+
+    for (bndry->first(); !bndry->isDone(); bndry->next1d()) {
+      for (int zk = 0; zk < mesh->LocalNz; zk++) {
+        const bout::generator::Context position(bndry, zk, CELL_CENTRE, 0.0, mesh);
+        const BoutReal w = weight->generate(position);
+        const BoutReal inside = f(bndry->x - bndry->bx, bndry->y - bndry->by, zk);
+        // Dirichlet: the value is halfway between the last cell and the guard cell
+        const BoutReal guard =
+            w * (2. * value->generate(position) - inside) + (1. - w) * inside;
+        for (int i = 0; i < bndry->width; i++) {
+          f(bndry->x + i * bndry->bx, bndry->y + i * bndry->by, zk) = guard;
+        }
+      }
+    }
+  }
+
+  void apply([[maybe_unused]] Field2D& f) override {
+    throw BoutException("PartialDirichletBoundary not implemented for Field2D");
+  }
+
+private:
+  std::shared_ptr<FieldGenerator> value, weight;
+};
+
 int Hermes::init(bool restarting) {
 
   auto& options = Options::root()["hermes"];
@@ -217,6 +267,8 @@ int Hermes::init(bool restarting) {
   // This will make it available as an input option
   // e.g. bndry_sol = decaylength(0.003 / rho_s0) sets up a decay length of 3mm
   BoundaryFactory::getInstance()->add(new DecayLengthBoundary(), "decaylength");
+  BoundaryFactory::getInstance()->add(new PartialDirichletBoundary(),
+                                      "partial_dirichlet");
 
   // See https://github.com/boutproject/hermes-3/pull/688 for some issues that should be fixed
   if (mesh->isFci() and (mesh->ystart > 1)) {

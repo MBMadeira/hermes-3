@@ -73,6 +73,9 @@ private:
   /// - fields:phi
   /// - species:e:velocity, momentum, energy_source (Joule heating)
   void transform_impl(GuardedOptions& state) override;
+
+  /// Zero gradient of phi into the targets, for the perpendicular current
+  void setTargetGuards();
 };
 
 namespace {

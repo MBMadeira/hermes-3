@@ -94,7 +94,7 @@ full = np.zeros(D["Nd+"].shape)
 full[2:-2, 2:-2, 0] = phi / Tnorm
 full[:, :2], full[:, -2:] = full[:, 2:3], full[:, -3:-2]
 full[:2], full[-2:] = full[2:3], full[-3:-2]
-v = D.createVariable("phi", "f8", D["Nd+"].dimensions)
+v = D["phi"] if "phi" in D.variables else D.createVariable("phi", "f8", D["Nd+"].dimensions)
 v.setncatts({k: D["Nd+"].getncattr(k) for k in D["Nd+"].ncattrs()})
 v[:] = full
 D["tt"][...] = 0.0

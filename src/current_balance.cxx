@@ -82,11 +82,7 @@ CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* so
   solver->add(phi, "phi");
 }
 
-void CurrentBalance::transform_impl(GuardedOptions& state) {
-  mesh->communicate(phi);
-
-  // Zero gradient into the targets. The sheath component sets its own boundary
-  // values in the state; these are only used for the perpendicular current
+void CurrentBalance::setTargetGuards() {
   for (RangeIterator r = mesh->iterateBndryLowerY(); !r.isDone(); r++) {
     for (int jy = 0; jy < mesh->ystart; jy++) {
       phi(r.ind, jy, 0) = phi(r.ind, mesh->ystart, 0);
@@ -97,6 +93,11 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
       phi(r.ind, jy, 0) = phi(r.ind, mesh->yend, 0);
     }
   }
+}
+
+void CurrentBalance::transform_impl(GuardedOptions& state) {
+  mesh->communicate(phi);
+  setTargetGuards();
   // Zero gradient, so no current, through the radial boundaries
   for (int jy = 0; jy < mesh->LocalNy; jy++) {
     if (mesh->firstX()) {
@@ -231,6 +232,13 @@ void CurrentBalance::finally(const Options& state) {
                       / (J(x, y, 0) * dy(x, y, 0));
     }
   }
+
+  // The sheath sets phi in the target guard cells to its own extrapolation, and the
+  // state shares its data with phi. Restore the zero gradient: otherwise a
+  // perpendicular current flows through the targets that the sheath does not see,
+  // and the total current to the targets is not zero in steady state
+  phi.allocate();
+  setTargetGuards();
 
   // C dphi/dt = -Div(j_par b - sigma_perp Grad_perp(phi)). At a target phi rises
   // until the electron current into the sheath balances the ion current

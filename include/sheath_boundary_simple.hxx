@@ -28,6 +28,7 @@ struct SheathBoundarySimple : public NamedComponent<SheathBoundarySimple> {
   ///   - secondary_electron_coef  Effective secondary electron emission coefficient
   ///   - sin_alpha                Sine of the angle between magnetic field line and wall surface (0 to 1)
   ///   - always_set_phi           Always set phi field? Default is to only modify if already set
+  ///   - bohm_smoothing           Smooth max(v, C_i) over this fraction of C_i. Default 0
   ///   - exb_drift                Name of a binormal_exb_drift component section. If set,
   ///                              the Bohm condition is imposed on the total effective
   ///                              parallel velocity u = v_par + v_E/Theta (see below).
@@ -49,6 +50,8 @@ private:
   bool upper_y; // Boundary on upper y?
 
   bool always_set_phi; ///< Set phi field?
+
+  BoutReal bohm_smoothing; ///< Width of the smoothed Bohm condition / sound speed
 
   Field3D wall_potential; ///< Voltage of the wall. Normalised units.
 

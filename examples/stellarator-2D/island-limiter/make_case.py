@@ -1,17 +1,26 @@
 """Set up the runs of one W7-X configuration, with the density and temperature
 outside the island taken from measurements instead of a heating source.
 
-    python3 make_case.py low|standard|high [--drift f] [--nx 32] [--ny 64]
-                         [--D 0.5] [--core n T] [--wall n T]
+    python3 make_case.py low|standard|high [--density low|high] [--drift f]
+                         [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
+                         [--core n T] [--wall n T] [--target plate|radial]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
   - fixed density and temperature (Te = Ti) at the outer boundary, one pair on the
     core-facing half and one on the wall-facing half [1e19 m^-3, eV]
   - no volume source; D = 0.5 and chi = 1.5 m^2/s
+--density (standard only): the ends of the density scan of Flom et al.,
+arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW and 6e19 m^-3 at 4 MW, with
+their D = 0.2 and chi = 1.5 m^2/s. The directories are then called
+standard-lowdens-* and standard-highdens-*.
 Then prints the commands to run.
 """
 import argparse, os, re, subprocess, sys
+
+import numpy as np
+from netCDF4 import Dataset
+
 here = os.path.dirname(os.path.abspath(__file__))
 
 # (density [1e19 m^-3], temperature [eV]) on the core side and on the wall side.
@@ -24,51 +33,67 @@ VALUES = {
     "high": ((1.5, 55), (0.25, 13)),
 }
 
+# Fig. 3 of Flom et al., measured from 2 cm outside the separatrix and extrapolated to
+# it. The high density is not extrapolated: it would exceed the line average. Nothing
+# was measured on the short wall side, between the plate and the X-points: zero gradient.
+SCAN = {"low": ((0.24, 110), None), "high": ((5.0, 36), None)}
+
 p = argparse.ArgumentParser()
 p.add_argument("config", choices=VALUES)
 p.add_argument("--drift", type=float, default=1.0)
 p.add_argument("--nx", type=int, default=32)
 p.add_argument("--ny", type=int, default=64)
-p.add_argument("--D", type=float, default=0.5)
+p.add_argument("--density", choices=SCAN)
+p.add_argument("--target", choices=("plate", "radial"), default="plate")
+p.add_argument("--D", type=float)
+p.add_argument("--chi", type=float, default=1.5)
 p.add_argument("--core", type=float, nargs=2)
 p.add_argument("--wall", type=float, nargs=2)
 o = p.parse_args()
-(nc, Tc), (nw, Tw) = o.core or VALUES[o.config][0], o.wall or VALUES[o.config][1]
-
-# 1 on the core-facing half and 0 on the wall-facing half, in terms of the packed y
-SIDE = "0.5 * (1 - tanh(cos(y - 0.75*sin(y)) / 0.2))"
+if o.density and o.config != "standard":
+    p.error("--density is for standard")
+values = SCAN[o.density] if o.density else VALUES[o.config]
+D = o.D or (0.2 if o.density else 0.5)
+(nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
+name = o.config + (f"-{o.density}dens" if o.density else "")
 
 
 def edge(core, wall):
+    if wall is None:
+        return f"partial_dirichlet({core:.6g}, mesh:side)"
     return f"dirichlet({wall:.6g} + {core - wall:.6g} * mesh:side)"
 
 
 for case in ("recycling", "exb"):
-    d = f"{o.config}-{case}"
+    d = f"{name}-{case}"
     os.makedirs(d, exist_ok=True)
     subprocess.run([sys.executable, f"{here}/make_grid.py", str(o.nx), str(o.ny), f"{d}/grid.nc",
-                    "--config", o.config, "--no-sources",
+                    "--config", o.config, "--no-sources", "--target", o.target,
                     "--drift", str(o.drift if case == "exb" else 1.0)], check=True)
+    # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
+    # O-point starts at the target and is packed towards it.
+    with Dataset(f"{d}/grid.nc") as g:
+        a = float(g["theta_target"][-1])
+    side = f"0.5 * (1 - tanh(cos({a:.4f} + {1 - a / np.pi:.4f}*(y - 0.75*sin(y))) / 0.2))"
     t = open(f"{here}/{case}/BOUT.inp").read()
     t = "# Made by make_case.py\n" + t[t.index("nout"):]
-    t = re.sub(r"(?m)^file = .*", f"file = {d}/grid.nc\nside = {SIDE}   # 1: core side", t)
-    pc, pw = nc * Tc / 100, nw * Tw / 100  # Tnorm = 100 eV, Nnorm = 1e19
-    for sec, core, wall in (("Nd+", nc, nw), ("Pd+", pc, pw), ("Pe", pc, pw)):
+    t = re.sub(r"(?m)^file = .*", f"file = {d}/grid.nc\nside = {side}   # 1: core side", t)
+    pc = nc * Tc / 100  # Tnorm = 100 eV, Nnorm = 1e19
+    nw, pw = (wall[0], wall[0] * wall[1] / 100) if wall else (None, None)
+    for sec, c, w in (("Nd+", nc, nw), ("Pd+", pc, pw), ("Pe", pc, pw)):
         t, n = re.subn(rf"(?m)^\[{re.escape(sec)}\]\nfunction = .*\nbndry_all = neumann",
-                       f"[{sec}]\nfunction = {wall:.6g}\nbndry_all = neumann\n"
-                       f"bndry_xout = {edge(core, wall)}", t)
+                       f"[{sec}]\nfunction = {w or 0.5 * c:.6g}\nbndry_all = neumann\n"
+                       f"bndry_xout = {edge(c, w)}", t)
         assert n == 1, sec
-    if o.config == "high" and case == "exb":  # Longer steps at the cost of more iterations
-        t = t.replace("maxl = 40", "maxl = 100").replace("target_its = 7", "target_its = 20")
-    t = re.sub(r"(?m)^anomalous_D = .*", f"anomalous_D = {o.D}", t)
-    t = re.sub(r"(?m)^anomalous_chi = .*", f"anomalous_chi = {3 * o.D}", t)
+    t = re.sub(r"(?m)^anomalous_D = .*", f"anomalous_D = {D}", t)
+    t = re.sub(r"(?m)^anomalous_chi = .*", f"anomalous_chi = {o.chi}", t)
     if "lag_limiter_gradient" not in t:
         t = t.replace("type = neutral_mixed", "type = neutral_mixed\nlag_limiter_gradient = true")
     t = re.sub(r"(?m)^nout = .*\ntimestep = .*",
                "nout = 100\ntimestep = " + ("2e5" if case == "recycling" else "2.5e4"), t, count=1)
     open(f"{d}/BOUT.inp", "w").write(t)
 
-a = o.config
+a = name
 print(f"""
 hermes-3 -d {a}-recycling
 python3 {os.path.relpath(here)}/add_potential.py {a}-recycling/BOUT.restart.0.nc {a}-exb/grid.nc {a}-exb/BOUT.restart.0.nc

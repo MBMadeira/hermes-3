@@ -57,6 +57,19 @@ BoutReal limitFree(BoutReal fm, BoutReal fc, BoutReal mode) {
 
 } // namespace
 
+namespace {
+/// Outflow speed at the sheath entrance: the larger of the flow speed towards the
+/// target and the sound speed. The kink of max(v, cs) can stop Newton solvers from
+/// converging where the flow is close to sonic. With smoothing > 0 the result is
+/// smooth and above max(v, cs), by at most smoothing * cs / 2 (at v = cs).
+BoutReal bohmSpeed(BoutReal v, BoutReal cs, BoutReal smoothing) {
+  if (smoothing > 0.0) {
+    return 0.5 * (v + cs + sqrt(SQ(v - cs) + SQ(smoothing * cs)));
+  }
+  return std::max(v, cs);
+}
+} // namespace
+
 SheathBoundarySimple::SheathBoundarySimple(std::string name, Options& alloptions, Solver*)
     : NamedComponent(name, {
                                readIfSet("species:e:AA"),
@@ -145,6 +158,14 @@ SheathBoundarySimple::SheathBoundarySimple(std::string name, Options& alloptions
   diagnose = options["diagnose"]
                  .doc("Save additional output diagnostics")
                  .withDefault<bool>(false);
+
+  bohm_smoothing = options["bohm_smoothing"]
+                       .doc("Smooth the switch between sonic and supersonic outflow, over "
+                            "this fraction of the sound speed. 0 is max(v, C_i)")
+                       .withDefault<BoutReal>(0.0);
+  if (bohm_smoothing < 0.0) {
+    throw BoutException("sheath_boundary_simple: bohm_smoothing must be >= 0");
+  }
 
   const std::string exb_drift_name =
       options["exb_drift"]
@@ -262,7 +283,7 @@ void SheathBoundarySimple::transform_impl(GuardedOptions& state) {
             const BoutReal wsheath = 0.5 * (exb.W[i] + exb.W[i.ym()]);
 
             // Total velocity normal to the target (v_par + w)
-            const BoutReal usheath = std::min(Vi[i] + wsheath, -sqrt(C_i_sq));
+            const BoutReal usheath = -bohmSpeed(-(Vi[i] + wsheath), sqrt(C_i_sq), bohm_smoothing);
 
             ion_sum[i] -= Zi * nisheath * usheath;
           }
@@ -294,7 +315,7 @@ void SheathBoundarySimple::transform_impl(GuardedOptions& state) {
             const BoutReal wsheath = 0.5 * (exb.W[i] + exb.W[i.yp()]);
 
             // Total velocity normal to the target (v_par + w)
-            const BoutReal usheath = std::max(Vi[i] + wsheath, sqrt(C_i_sq));
+            const BoutReal usheath = bohmSpeed(Vi[i] + wsheath, sqrt(C_i_sq), bohm_smoothing);
 
             ion_sum[i] += Zi * nisheath * usheath;
           }
@@ -635,7 +656,7 @@ void SheathBoundarySimple::transform_impl(GuardedOptions& state) {
 
           // Total velocity normal to the target, v_par + w.
           // Negative -> into sheath. Allow supersonic flow.
-          BoutReal usheath = std::min(Vi[i] + wsheath, -sqrt(C_i_sq));
+          BoutReal usheath = -bohmSpeed(-(Vi[i] + wsheath), sqrt(C_i_sq), bohm_smoothing);
 
           // With a binormal drift the parallel velocity is usheath - wsheath, and
           // the kinetic energy per ion is 1/2 m (u - w)^2 rather than the
@@ -719,7 +740,7 @@ void SheathBoundarySimple::transform_impl(GuardedOptions& state) {
 
           // Total velocity normal to the target, v_par + w.
           // Positive -> into sheath. Allow supersonic flow.
-          BoutReal usheath = std::max(Vi[i] + wsheath, sqrt(C_i_sq));
+          BoutReal usheath = bohmSpeed(Vi[i] + wsheath, sqrt(C_i_sq), bohm_smoothing);
 
           // With a binormal drift the parallel velocity is usheath - wsheath, and
           // the kinetic energy per ion is 1/2 m (u - w)^2 rather than the
