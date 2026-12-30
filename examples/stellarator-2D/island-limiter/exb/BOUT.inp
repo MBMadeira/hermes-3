@@ -69,6 +69,7 @@ allow_phi = true    # Parallel electric force on the ions from electron force ba
 
 [binormal_exb_drift]
 vE_mode = potential   # Adds the ExB flow through the targets, from phi
+inner_axis = true   # The flow crosses the hole at the O-point and carries out what went in
 diagnose = true
 
 [sheath_boundary_simple]

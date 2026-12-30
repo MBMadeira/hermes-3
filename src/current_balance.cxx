@@ -22,19 +22,18 @@
 using bout::globals::mesh;
 
 CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* solver)
-    : NamedComponent(
-          name, {
-                    readWrite("fields:phi"),
-                    readOnly("species:e:density", Regions::Interior),
-                    readOnly("species:e:temperature", Regions::Interior),
-                    readOnly("species:e:AA"),
-                    readIfSet("species:{ions}:density", Regions::Interior),
-                    readIfSet("species:{ions}:velocity", Regions::Interior),
-                    readIfSet("species:{ions}:charge"),
-                    readWrite("species:e:velocity"),
-                    readWrite("species:e:momentum"),
-                    readWrite("species:e:energy_source"),
-                }) {
+    : NamedComponent(name, {
+                               readWrite("fields:phi"),
+                               readOnly("species:e:density", Regions::Interior),
+                               readOnly("species:e:temperature", Regions::Interior),
+                               readOnly("species:e:AA"),
+                               readIfSet("species:{ions}:density", Regions::Interior),
+                               readIfSet("species:{ions}:velocity", Regions::Interior),
+                               readIfSet("species:{ions}:charge"),
+                               readWrite("species:e:velocity"),
+                               readWrite("species:e:momentum"),
+                               readWrite("species:e:energy_source"),
+                           }) {
   auto& options = alloptions[name];
   const Options& units = alloptions["units"];
   const BoutReal Nnorm = units["inv_meters_cubed"];
@@ -81,6 +80,11 @@ CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* so
                       .doc("Limit the parallel current to this fraction of "
                            "e n sqrt(Te / m_e). 0: no limit")
                       .withDefault<BoutReal>(0.0);
+  outer_equipotential =
+      options["outer_equipotential"]
+          .doc("Outer radial boundary: 1 where it is an equipotential, at a value for "
+               "which no net current flows through it; 0 where phi has zero gradient")
+          .withDefault(Field3D(0.0));
   diagnose = options["diagnose"].doc("Save the current?").withDefault<bool>(false);
 
   solver->add(phi, "phi");
@@ -102,7 +106,7 @@ void CurrentBalance::setTargetGuards() {
 void CurrentBalance::transform_impl(GuardedOptions& state) {
   mesh->communicate(phi);
   setTargetGuards();
-  // Zero gradient, so no current, through the radial boundaries
+  // Zero gradient, so no current, through the radial boundaries by default
   for (int jy = 0; jy < mesh->LocalNy; jy++) {
     if (mesh->firstX()) {
       for (int jx = 0; jx < mesh->xstart; jx++) {
@@ -112,6 +116,31 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
     if (mesh->lastX()) {
       for (int jx = mesh->xend + 1; jx < mesh->LocalNx; jx++) {
         phi(jx, jy, 0) = phi(mesh->xend, jy, 0);
+      }
+    }
+  }
+  if (mesh->lastX()) {
+    // Part of the outer boundary can be an equipotential, e.g. the last closed flux
+    // surface next to an island. Its potential is the average of phi in the last cells,
+    // weighted with the conductance, so that the net current is zero
+    const int x = mesh->xend;
+    const auto* metric = mesh->getCoordinates();
+    BoutReal local[2] = {0.0, 0.0};
+    for (int y = mesh->ystart; y <= mesh->yend; y++) {
+      const BoutReal weight = outer_equipotential(x, y, 0) * sigma_perp(x, y, 0)
+                              * metric->J()(x, y, 0) * metric->g11()(x, y, 0)
+                              * metric->dy()(x, y, 0) / metric->dx()(x, y, 0);
+      local[0] += weight * phi(x, y, 0);
+      local[1] += weight;
+    }
+    BoutReal total[2];
+    MPI_Allreduce(local, total, 2, MPI_DOUBLE, MPI_SUM, mesh->getYcomm(x));
+    if (total[1] > 0.0) {
+      const BoutReal phi_edge = total[0] / total[1];
+      for (int y = 0; y < mesh->LocalNy; y++) {
+        for (int jx = x + 1; jx < mesh->LocalNx; jx++) {
+          phi(jx, y, 0) += 2.0 * outer_equipotential(x, y, 0) * (phi_edge - phi(x, y, 0));
+        }
       }
     }
   }
@@ -164,10 +193,9 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
       }
       // Cell centre. Next to a target, use the value at the interior face:
       // the target current is set by the sheath in finally()
-      jpar(x, y, 0) = lower_target ? j_yhigh(x, y, 0)
-                      : upper_target
-                          ? j_ylow(x, y, 0)
-                          : 0.5 * (j_ylow(x, y, 0) + j_yhigh(x, y, 0));
+      jpar(x, y, 0) = lower_target   ? j_yhigh(x, y, 0)
+                      : upper_target ? j_ylow(x, y, 0)
+                                     : 0.5 * (j_ylow(x, y, 0) + j_yhigh(x, y, 0));
       const BoutReal t = floor(Te(x, y, 0), 1e-5);
       heating(x, y, 0) = SQ(jpar(x, y, 0)) / (sigma_factor * t * sqrt(t));
       if (current_limit > 0.0) {
@@ -189,8 +217,7 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
     if (!(species.isSet("density") and species.isSet("velocity"))) {
       continue;
     }
-    flow += get<BoutReal>(species["charge"])
-            * GET_NOBOUNDARY(Field3D, species["density"])
+    flow += get<BoutReal>(species["charge"]) * GET_NOBOUNDARY(Field3D, species["density"])
             * GET_NOBOUNDARY(Field3D, species["velocity"]);
   }
   Field3D Ve = flow / floor(Ne, 1e-5);

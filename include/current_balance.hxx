@@ -55,6 +55,9 @@ struct CurrentBalance : public NamedComponent<CurrentBalance> {
   ///   - thermal_force  Include the 0.71 Grad_par(Te) term? Default true
   ///   - current_limit  Limit |j_par| to this fraction of e n sqrt(Te/m_e), where the
   ///                    electrons are not collisional. Default 0 (no limit)
+  ///   - outer_equipotential  1 where the outer radial boundary is an equipotential
+  ///                    (a closed flux surface next to the domain) at a floating value, 0
+  ///                    where phi has zero gradient. Can be a function of y. Default 0
   ///   - diagnose       Save the parallel current? Default false
   CurrentBalance(std::string name, Options& alloptions, Solver* solver);
 
@@ -67,11 +70,12 @@ private:
   Field3D phi;             ///< Potential, evolving [Tnorm]
   Field3D j_ylow, j_yhigh; ///< Parallel current at the lower and upper y faces
 
-  BoutReal capacitance;  ///< Normalised C
-  Field3D sigma_perp;    ///< Normalised perpendicular conductivity
-  BoutReal sigma_factor; ///< sigma_par = sigma_factor * Te^(3/2), normalised
-  BoutReal thermal_coef; ///< 0.71 or 0
-  BoutReal current_limit; ///< Fraction of e n sqrt(Te/m_e), or 0
+  BoutReal capacitance;        ///< Normalised C
+  Field3D sigma_perp;          ///< Normalised perpendicular conductivity
+  BoutReal sigma_factor;       ///< sigma_par = sigma_factor * Te^(3/2), normalised
+  BoutReal thermal_coef;       ///< 0.71 or 0
+  BoutReal current_limit;      ///< Fraction of e n sqrt(Te/m_e), or 0
+  Field3D outer_equipotential; ///< 1 where the outer boundary is an equipotential
   bool diagnose;
 
   /// Sets

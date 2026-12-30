@@ -15,6 +15,7 @@
 #include <bout/mesh.hxx>
 #include <bout/output_bout_types.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -69,9 +70,10 @@ BinormalExBSettings readBinormalExBSettings(Options& options, const Options& uni
     return settings;
   }
   if (mode != "sheath") {
-    throw BoutException("binormal ExB drift: vE_mode must be 'constant', 'sheath' or 'potential', "
-                        "not '{:s}'",
-                        mode);
+    throw BoutException(
+        "binormal ExB drift: vE_mode must be 'constant', 'sheath' or 'potential', "
+        "not '{:s}'",
+        mode);
   }
 
   settings.mode = BinormalExBSettings::Mode::sheath;
@@ -269,7 +271,13 @@ namespace {
 /// Targets: face average of f set by the sheath component, and the same face area
 /// as the sheath and Div_par_mod. Radial boundaries: f in the last cell for
 /// outflow and the boundary value for inflow.
-Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi) {
+///
+/// inner_axis: the inner boundary is a small hole around the axis (O-point) that the
+/// flow crosses. What comes out carries the average of what goes in, weighted with
+/// the flow, so that nothing is lost. The boundary value would be the plasma that is
+/// already on that side.
+Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi,
+                          bool inner_axis) {
   Mesh* mesh = f.getMesh();
   const Coordinates* coord = mesh->getCoordinates();
   const auto& J = coord->J();
@@ -281,9 +289,8 @@ Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi
   auto target_face = [&](int x, int y, int yg, BoutReal outward) {
     for (int z = 0; z < mesh->LocalNz; z++) {
       // As in FV::Div_par_mod: average of J / sqrt(g_22) at the cell centres
-      const BoutReal area = 0.5
-                            * (J(x, y, z) / sqrt(g_22(x, y, z))
-                               + J(x, yg, z) / sqrt(g_22(x, yg, z)));
+      const BoutReal area =
+          0.5 * (J(x, y, z) / sqrt(g_22(x, y, z)) + J(x, yg, z) / sqrt(g_22(x, yg, z)));
       const BoutReal flux =
           0.5 * (f(x, y, z) + f(x, yg, z)) * 0.5 * (W(x, y, z) + W(x, yg, z));
       result(x, y, z) -= outward * flux * area / (J(x, y, z) * dy(x, y, z));
@@ -296,20 +303,42 @@ Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi
     target_face(r.ind, mesh->yend, mesh->yend + 1, 1.0);
   }
 
-  auto radial_face = [&](int x, int xg, BoutReal outward) {
+  // J times the contravariant x component of the ExB velocity
+  // at the face between x and the guard cell xg, as in Div_n_bxGrad_f_B_XPPM
+  auto radial_flow = [&](int x, int xg, int y, int z) {
     const bool open = !mesh->periodicY(x);
+    // One-sided derivative next to a target
+    const int yp = (open and mesh->lastY(x) and y == mesh->yend) ? y : y + 1;
+    const int ym = (open and mesh->firstY(x) and y == mesh->ystart) ? y : y - 1;
+    const BoutReal dphidy =
+        0.5 * (phi(x, yp, z) - phi(x, ym, z) + phi(xg, yp, z) - phi(xg, ym, z))
+        / ((yp - ym) * dy(x, y, z));
+    return J(x, y, z) * coord->g11()(x, y, z) * coord->g23()(x, y, z)
+           / SQ(coord->Bxy()(x, y, z)) * dphidy;
+  };
+  auto radial_face = [&](int x, int xg, BoutReal outward) {
+    const bool axis = inner_axis and outward < 0.0 and mesh->periodicY(x);
+    BoutReal axis_value = 0.0;
+    if (axis) {
+      BoutReal local[2] = {0.0, 0.0};
+      for (int y = mesh->ystart; y <= mesh->yend; y++) {
+        for (int z = 0; z < mesh->LocalNz; z++) {
+          const BoutReal into =
+              std::max(outward * radial_flow(x, xg, y, z), 0.0) * dy(x, y, z);
+          local[0] += into * f(x, y, z);
+          local[1] += into;
+        }
+      }
+      BoutReal total[2];
+      MPI_Allreduce(local, total, 2, MPI_DOUBLE, MPI_SUM, mesh->getYcomm(x));
+      axis_value = (total[1] > 0.0) ? total[0] / total[1] : 0.0;
+    }
     for (int y = mesh->ystart; y <= mesh->yend; y++) {
-      // One-sided derivative next to a target
-      const int yp = (open and mesh->lastY(x) and y == mesh->yend) ? y : y + 1;
-      const int ym = (open and mesh->firstY(x) and y == mesh->ystart) ? y : y - 1;
       for (int z = 0; z < mesh->LocalNz; z++) {
-        const BoutReal dphidy =
-            (phi(x, yp, z) - phi(x, ym, z)) / ((yp - ym) * dy(x, y, z));
-        // J times the contravariant x component of the ExB velocity
-        const BoutReal v = J(x, y, z) * coord->g11()(x, y, z) * coord->g23()(x, y, z)
-                           / SQ(coord->Bxy()(x, y, z)) * dphidy;
-        const BoutReal value =
-            (outward * v > 0.0) ? f(x, y, z) : 0.5 * (f(x, y, z) + f(xg, y, z));
+        const BoutReal v = radial_flow(x, xg, y, z);
+        const BoutReal inflow_value =
+            axis ? axis_value : 0.5 * (f(x, y, z) + f(xg, y, z));
+        const BoutReal value = (outward * v > 0.0) ? f(x, y, z) : inflow_value;
         result(x, y, z) -= outward * v * value / (J(x, y, z) * dx(x, y, z));
       }
     }
@@ -355,6 +384,11 @@ BinormalExBDrift::BinormalExBDrift(std::string name, Options& alloptions,
     }
   }
 
+  inner_axis =
+      options["inner_axis"]
+          .doc("With vE_mode = potential: is the inner boundary a hole around an "
+               "axis (O-point), which the ExB flow crosses?")
+          .withDefault<bool>(false);
   diagnose = options["diagnose"].doc("Output diagnostics?").withDefault<bool>(false);
 }
 
@@ -387,8 +421,8 @@ void BinormalExBDrift::transform_impl(GuardedOptions& state) {
       // Only the flow through the boundaries: the interior is in evolve_*
       const Field3D phi = getNoBoundary<Field3D>(state["fields"]["phi"]);
       if (is_ion and species.isSet("density")) {
-        const Field3D S =
-            boundaryExBSource(GET_VALUE(Field3D, species["density"]), settings.W, phi);
+        const Field3D S = boundaryExBSource(GET_VALUE(Field3D, species["density"]),
+                                            settings.W, phi, inner_axis);
         add(species["density_source"], S);
         if (diagnose) {
           particle_source[species_name] = S;
@@ -397,11 +431,13 @@ void BinormalExBDrift::transform_impl(GuardedOptions& state) {
       if (species.isSet("momentum")) {
         // Also electrons, if their momentum is evolved
         add(species["momentum_source"],
-            boundaryExBSource(GET_VALUE(Field3D, species["momentum"]), settings.W, phi));
+            boundaryExBSource(GET_VALUE(Field3D, species["momentum"]), settings.W, phi,
+                              inner_axis));
       }
       if (species.isSet("pressure")) {
-        const Field3D E =
-            1.5 * boundaryExBSource(GET_VALUE(Field3D, species["pressure"]), settings.W, phi);
+        const Field3D E = 1.5
+                          * boundaryExBSource(GET_VALUE(Field3D, species["pressure"]),
+                                              settings.W, phi, inner_axis);
         add(species["energy_source"], E);
         if (diagnose) {
           energy_source[species_name] = E;

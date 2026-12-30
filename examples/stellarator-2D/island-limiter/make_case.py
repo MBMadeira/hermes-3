@@ -7,6 +7,7 @@ outside the island taken from measurements instead of a heating source.
                          [--limiter 0.35] [--tilt 0] [--shadow-length 60]
                          [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
                          [--sigma-perp s] [--D-centre D0] [--chi-centre chi0]
+                         [--nu nu] [--shadow-recycling R] [--name directory-prefix]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
@@ -25,6 +26,8 @@ the flux surfaces of the island; use --shadow-length 40. --tilt: its tilt. --sha
 lines behind the line [m].
 --neutrals leave: neutrals that reach the outer boundary leave the island. keep: they
 are reflected there.
+--nu: anomalous viscosity. Default: the same as D, also its profile. A viscosity much
+larger than D holds pressure differences along the field line near the O-point.
 --D-centre, --chi-centre: values at the O-point. D and chi then rise linearly with the
 flux to --D and --chi at the separatrix.
 --recycling: fraction of the target flux that comes back as neutrals ionised inside
@@ -68,6 +71,9 @@ p.add_argument("--recycling", type=float, default=0.95)
 p.add_argument("--carbon", type=float, default=0.0)
 p.add_argument("--D", type=float)
 p.add_argument("--chi", type=float, default=1.5)
+p.add_argument("--nu", type=float)
+p.add_argument("--shadow-recycling", type=float)
+p.add_argument("--name")
 p.add_argument("--D-centre", type=float)
 p.add_argument("--chi-centre", type=float)
 p.add_argument("--core", type=float, nargs=2)
@@ -85,7 +91,7 @@ D = o.D or (0.2 if o.density else 0.5)
 # Anomalous perpendicular conductivity [S/m]: larger at high density, as for an ion
 # viscosity. With 3e-2 the high density case does not converge at the target
 sigma = o.sigma_perp or (0.15 if o.density == "high" else 0.03)
-name = o.config + (f"-{o.density}dens" if o.density else "")
+name = o.name or o.config + (f"-{o.density}dens" if o.density else "")
 
 
 def edge(core, wall):
@@ -123,18 +129,22 @@ for case in ("recycling", "exb"):
         assert n == 1, sec
     t = re.sub(r"(?m)^anomalous_D = .*", f"anomalous_D = {D}", t)
     t = re.sub(r"(?m)^anomalous_chi = .*", f"anomalous_chi = {o.chi}", t)
+    t = re.sub(r"(?m)^anomalous_nu = .*", f"anomalous_nu = {D if o.nu is None else o.nu}", t)
     if profile:  # The input would override the grid
-        t = re.sub(r"(?m)^anomalous_(D|chi) = .*\n", "", t)
+        t = re.sub(r"(?m)^anomalous_(D|chi|nu) = .*\n", "", t)
     t = re.sub(r"(?m)^target_recycle_multiplier = .*", f"target_recycle_multiplier = {o.recycling}", t)
     if o.carbon > 0:
         t = t.replace("recycling)\nnormalise", "recycling, fixed_fraction_carbon)\nnormalise")
         t += f"\n[fixed_fraction_carbon]\nfraction = {o.carbon}\nno_core_radiation = false\ndiagnose = true\n"
         assert "recycling, fixed_fraction_carbon)" in t
     t = t.replace("sigma_perp = 3e-2", f"sigma_perp = {sigma}")
+    if case == "exb":  # The core-facing half is the last closed flux surface
+        t = t.replace("sigma_perp = 3e-2", "outer_equipotential = mesh:side\nsigma_perp = 3e-2", 1)
     if closed:
         assert t.count("sheath_boundary_simple,") == 1
         t = t.replace("sheath_boundary_simple,", "target_shadow,")
-        t += f"\n[target_shadow]\nrecycle_multiplier = {o.recycling}\ndiagnose = true\n"
+        t += ("\n[target_shadow]\nrecycle_multiplier = "
+              f"{o.recycling if o.shadow_recycling is None else o.shadow_recycling}\ndiagnose = true\n")
         if case == "exb":
             t = re.sub(r"(?m)^([ar]tol) = \S+.*", r"\1 = 1e-5", t)
     if o.neutrals == "leave":

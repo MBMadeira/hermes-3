@@ -61,7 +61,7 @@ CONFIGS={'model':dict(m=5,W2=0.05,Th=1.0e-3,rl=0.6,rs=0.5), 'low':dict(m=6,W2=0.
 p=argparse.ArgumentParser(); p.add_argument('nx',type=int); p.add_argument('ny',type=int); p.add_argument('out')
 p.add_argument('--config',default='model',choices=('model','low','standard','high')); p.add_argument('--drift',type=float,default=1.0)
 p.add_argument('--no-sources',action='store_true'); p.add_argument('--limiter',type=float)
-p.add_argument('--target',choices=('plate','radial','shadow','traced')); p.add_argument('--D',type=float,nargs=2); p.add_argument('--chi',type=float,nargs=2); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--tilt',type=float,default=0.)
+p.add_argument('--target',choices=('plate','radial','shadow','traced')); p.add_argument('--D',type=float,nargs=2); p.add_argument('--chi',type=float,nargs=2); p.add_argument('--nu',type=float,nargs=2); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--tilt',type=float,default=0.); p.add_argument('--hole',type=float,default=0.12)
 o=p.parse_args(); nx,ny,out,drift=o.nx,o.ny,o.out,o.drift
 # Standard: where field lines are in the shadow of the targets, from surface to surface:
 # radius, and the two ends as fractions of the circuit from the core side. From the shadow
@@ -89,7 +89,7 @@ else: rl,th_l=pos,0.
 closed=target in ('shadow','traced')
 if closed: rl,th_l=2.,0.  # All closed
 front=target!='plate' or pos>0  # The O-point is in front of the plate
-r1=0.97; r0=0.12 if front else max(0.12,rl+0.02); NX=nx+4
+r1=0.97; r0=o.hole if front else max(o.hole,rl+0.02); NX=nx+4
 rho_e=np.linspace(r0,r1,nx+1); rho=np.concatenate([[0,0],.5*(rho_e[1:]+rho_e[:-1]),[0,0]])
 rho[:2]=rho[2]; rho[-2:]=rho[-3]
 dH=2*d*np.diff(rho_e**2); dx=np.concatenate([[dH[0]]*2,dH,[dH[-1]]*2])
@@ -148,9 +148,9 @@ shape/= (shape*vc)[2:-2].sum(); P,S=(0,0) if o.no_sources else (0.3e6,2e20)
 for k,q in {'Nd+_src':S,'Pd+_src':P/2*2/3,'Pe_src':P/2*2/3}.items(): D.createVariable(k,'f8',('x','y'))[:]=q*shape
 pump=np.zeros((NX,ny)); pump[-3]=1  # Last cells: neutrals can leave the island (recycling component, neutral_pump)
 if closed: D.createVariable('shadow_inv_length','f8',('x','y'))[:]=SH
-for k,q in (('D',o.D),('chi',o.chi)):  # [m^2/s] at the O-point and at the separatrix, linear in the flux
+for k,q in (('D',o.D),('chi',o.chi),('nu',o.nu or o.D)):  # [m^2/s] at the O-point and at the separatrix, linear in the flux
     if q:
-        for sp in ('d+','e'): D.createVariable(k+'_'+sp,'f8',('x','y'))[:]=(q[0]+(q[1]-q[0])*rho**2)[:,None]
+        for sp in ('d+','e') if k!='nu' else ('d+',): D.createVariable(k+'_'+sp,'f8',('x','y'))[:]=(q[0]+(q[1]-q[0])*rho**2)[:,None]
 D.createVariable('is_pump','f8',('x','y'))[:]=pump
 for k in ('bxcvx','bxcvy','bxcvz'): D.createVariable(k,'f8',('x','y'))[:]=0.
 nu=V['g_23']*drift/R0**2  # dz/dy along the field

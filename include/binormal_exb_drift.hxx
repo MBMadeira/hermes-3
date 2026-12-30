@@ -183,6 +183,8 @@ struct BinormalExBDrift : public NamedComponent<BinormalExBDrift> {
   ///   - Theta               Field line pitch
   ///   - momentum_advection  Include the momentum advection term? Default true
   ///   - energy_advection    Include the energy advection term? Default true
+  ///   - inner_axis          With vE_mode = potential: the inner boundary is a hole
+  ///                         around an axis, which the flow crosses. Default false
   ///   - diagnose            Save diagnostics? Default false
   ///
   BinormalExBDrift(std::string name, Options& alloptions, Solver* solver);
@@ -193,8 +195,9 @@ struct BinormalExBDrift : public NamedComponent<BinormalExBDrift> {
 
 private:
   BinormalExBSettings settings;
-  Field3D abs_W; ///< |w|, wave speed used in the Lax flux
-  bool diagnose; ///< Save diagnostics?
+  Field3D abs_W;   ///< |w|, wave speed used in the Lax flux
+  bool inner_axis; ///< Does the ExB flow cross the inner boundary (a hole at the axis)?
+  bool diagnose;   ///< Save diagnostics?
 
   /// Diagnostics for each species: particle and energy sources due to the
   /// drift, and particle and energy flows through lower y cell faces

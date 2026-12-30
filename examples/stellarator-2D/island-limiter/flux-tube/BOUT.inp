@@ -1,0 +1,96 @@
+# Turbulence in a flux tube of the W7-X island, on the core side between the O-point and
+# the separatrix, one toroidal turn long: drift-reduced Braginskii equations, electromagnetic
+# with flutter, with electron inertia. No neutrals and no targets.
+# Density and temperature are fixed at both ends, from the helium beam at high density.
+#   python3 flux_tube.py 48 36 tube.nc
+#   hermes-3 -d . nout=0 && python3 seed.py . tube.nc 0.01 && hermes-3 -d . restart
+nout = 200
+timestep = 60          # 0.25 microseconds
+MZ = 32
+zperiod = 1
+
+[mesh]
+file = tube.nc
+extrapolate_y = false
+
+[mesh:paralleltransform]
+type = shifted
+
+[solver]
+type = cvode
+mxstep = 1000000
+cvode_max_order = 5
+rtol = 1e-2   # 1e-4 gives the same in the first microsecond and is 5 times slower
+atol = 1e-4
+
+[hermes]
+components = (e, d+, electromagnetic, sound_speed, vorticity, diamagnetic_drift,
+              braginskii_collisions, braginskii_friction, braginskii_heat_exchange, braginskii_conduction)
+normalise_metric = true
+Nnorm = 1e19
+Bnorm = 2.5
+Tnorm = 50
+
+[sound_speed]
+
+[electromagnetic]
+magnetic_flutter = true
+
+[vorticity]
+exb_advection_simplified = false
+diamagnetic = true
+diamagnetic_polarisation = false
+average_atomic_mass = `d+:AA`
+poloidal_flows = false
+split_n0 = false
+phi_dissipation = false   # Limits the timestep to 1e-9 s
+vort_dissipation = false
+phi_boundary_relax = true
+damp_core_vorticity = true   # Otherwise phi runs away next to the O-point
+viscosity = 0.1   # [m^2/s]
+phi_boundary_timescale = 1e-6
+
+[diamagnetic_drift]
+bndry_flux = false
+
+[e]
+type = evolve_density, evolve_pressure, evolve_momentum
+AA = 1/1836
+charge = -1
+poloidal_flows = false
+low_n_diffuse_perp = true
+
+# x = 0: near the O-point, x = 1: separatrix. Measured by the helium beam at high density
+[Ne]
+n0 = 1.8 + 3.4*x
+function = Ne:n0
+bndry_all = neumann
+bndry_xin = dirichlet(1.8)
+bndry_xout = dirichlet(5.2)
+
+[Pe]
+p0 = (1.8 + 3.4*x) * (0.34 + 0.38*x)
+function = Pe:p0
+bndry_all = neumann
+bndry_xin = dirichlet(0.612)
+bndry_xout = dirichlet(3.744)
+
+[NVe]
+bndry_all = neumann
+
+[d+]
+type = quasineutral, evolve_pressure, evolve_momentum
+AA = 2
+charge = 1
+poloidal_flows = false
+low_n_diffuse_perp = true
+
+[Pd+]
+function = Pe:function
+bndry_all = neumann
+bndry_xin = dirichlet(0.612)
+bndry_xout = dirichlet(3.744)
+
+[NVd+]
+function = 0
+bndry_all = neumann
