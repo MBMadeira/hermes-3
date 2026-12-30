@@ -2,7 +2,8 @@
 
     python3 make_grid.py nx ny out.nc [--config model|low|standard|high]
                          [--drift f] [--no-sources] [--limiter rho]
-                         [--target plate|radial]
+                         [--target plate|radial|shadow] [--tilt t]
+                         [--shadow-length 40]
 
 nx, ny: cells without guards. x = island helical flux H [T m^2], y = angle about
 the O-point, z = angle along the O-point line. Surfaces inside radius rho
@@ -11,7 +12,14 @@ the O-point, z = angle along the O-point line. Surfaces inside radius rho
 --target plate (default for low, standard and high): a flat plate across the wall
 side of the island, at rho times the half width from the O-point. Each open surface
 ends where it meets the plate, on the two sides of the O-point, and there is no
-plasma behind it. --target radial (default for model): a thin plate from rho
+plasma behind it. With --tilt the plate is at rho + t v, where v is the poloidal
+distance from the O-point over the distance from O-point to X-point (-1 to 1): the
+two ends of the field lines are then not symmetric. rho may be negative (plate
+between the O-point and the core). --target shadow: no wall. All surfaces are
+closed, and behind the line rho + t v there is a loss with the rate of field lines
+of --shadow-length [m] (component target_shadow). That stands for the real targets,
+separate modules that shadow each other. rho = 0.17 with t = -0.5 follows the shadow
+in Fig. 1 of [3], where the length is about 40 m. --target radial (default for model): a thin plate from rho
 outwards at angle 0, with a target face on each side.
 
 The grid covers 12-97% of the island radius: the small hole at the O-point replaces
@@ -49,27 +57,14 @@ CONFIGS={'model':dict(m=5,W2=0.05,Th=1.0e-3,rl=0.6,rs=0.5), 'low':dict(m=6,W2=0.
 p=argparse.ArgumentParser(); p.add_argument('nx',type=int); p.add_argument('ny',type=int); p.add_argument('out')
 p.add_argument('--config',default='model',choices=CONFIGS); p.add_argument('--drift',type=float,default=1.0)
 p.add_argument('--no-sources',action='store_true'); p.add_argument('--limiter',type=float)
-p.add_argument('--target',choices=('plate','radial'))
+p.add_argument('--target',choices=('plate','radial','shadow')); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--tilt',type=float,default=0.)
 o=p.parse_args(); nx,ny,out,drift=o.nx,o.ny,o.out,o.drift
-c=CONFIGS[o.config]; m,W2=c['m'],c['W2']; rl=o.limiter if o.limiter else c['rl']
+c=CONFIGS[o.config]; m,W2=c['m'],c['W2']; pos=o.limiter if o.limiter is not None else c['rl']; tilt=o.tilt
 target=o.target or ('radial' if o.config=='model' else 'plate')
 R0,rs,Bt=5.5,c['rs'],2.5
 xm=Bt*rs*W2
 def strength(Th): s=Th*R0/rs/xm; return s, s*xm**2/4
 Th=c['Th'] or 1e-3; s,d=strength(Th)
-r0,r1=0.12,0.97; NX=nx+4
-rho_e=np.linspace(r0,r1,nx+1); rho=np.concatenate([[0,0],.5*(rho_e[1:]+rho_e[:-1]),[0,0]])
-rho[:2]=rho[2]; rho[-2:]=rho[-3]
-dH=2*d*np.diff(rho_e**2); dx=np.concatenate([[dH[0]]*2,dH,[dH[-1]]*2])
-# y in (0,2pi), packed to the targets at both ends (target spacing 0.25 of average)
-nf=40; ye=np.linspace(0,2*np.pi,ny*nf+1); th=ye-0.75*np.sin(ye)
-def theta_target(r):  # Angle at which surface r meets the plate (0: does not)
-    if target=='radial' or r<=rl: return 0.
-    lo,hi=0.,np.pi/2
-    for _ in range(50):
-        mid=.5*(lo+hi); lo,hi=(mid,hi) if contour(r,np.array([mid]))[0][0]>rl else (lo,mid)
-    return .5*(lo+hi)
-def angles(r): t=theta_target(r); return t+(1-t/np.pi)*th  # Of the cell faces
 def contour(r,th):
     lo=np.zeros_like(th); hi=np.full_like(th,1.0)
     c,si=np.cos(th),np.sin(th)
@@ -78,12 +73,37 @@ def contour(r,th):
     for _ in range(60):
         mid=.5*(lo+hi); g=f(mid)>0; hi=np.where(g,mid,hi); lo=np.where(g,lo,mid)
     q=.5*(lo+hi); return q*c, q*si
+# Innermost surface that meets the plate: rho^2 = u^2 + (1 - cos(pi v))/2 on u = pos + tilt v
+if target!='radial':
+    vl=np.linspace(-1,1,20001); ul=pos+tilt*vl; r2=ul**2+(1-np.cos(np.pi*vl))/2; it=np.argmin(r2)
+    rl=np.sqrt(r2[it]); th_l=np.arctan2(vl[it],ul[it])  # Its radius, and the angle of the point where it touches
+else: rl,th_l=pos,0.
+if target=='shadow': rl,th_l=2.,0.  # All closed
+front=target!='plate' or pos>0  # The O-point is in front of the plate
+r1=0.97; r0=0.12 if front else max(0.12,rl+0.02); NX=nx+4
+rho_e=np.linspace(r0,r1,nx+1); rho=np.concatenate([[0,0],.5*(rho_e[1:]+rho_e[:-1]),[0,0]])
+rho[:2]=rho[2]; rho[-2:]=rho[-3]
+dH=2*d*np.diff(rho_e**2); dx=np.concatenate([[dH[0]]*2,dH,[dH[-1]]*2])
+# y in (0,2pi), packed to the targets at both ends (target spacing 0.25 of average)
+nf=40; ye=np.linspace(0,2*np.pi,ny*nf+1); th=ye if target=='shadow' else ye-0.75*np.sin(ye)
+def ends(r):  # Angles where surface r leaves the plate and meets it again
+    if target=='radial' or r<=rl: return th_l,th_l+2*np.pi
+    behind=lambda t: (lambda uv: uv[0]-pos-tilt*uv[1])(contour(r,np.atleast_1d(t)))
+    def cross(a,b):  # behind(a) > 0 > behind(b)
+        for _ in range(50):
+            mid=.5*(a+b); a,b=(mid,b) if behind(mid)[0]>0 else (a,mid)
+        return .5*(a+b)
+    # From a point behind the plate, go round both ways to the first point in front
+    t=np.linspace(0,2*np.pi,2001)+th_l+(0 if front else np.pi); q=behind(t); n0=int(np.argmax(q)); t0=t[n0]
+    g=np.linspace(0,2*np.pi,2001); up=behind(t0+g); dn=behind(t0-g); a=int(np.argmax(up<0)); b=int(np.argmax(dn<0))
+    return cross(t0+g[a-1],t0+g[a]), cross(t0-g[b-1],t0-g[b])+2*np.pi
+def angles(r): a,b=ends(r); return a+(b-a)*th/(2*np.pi)  # Of the cell faces
 if c['Th'] is None:  # The pitch scales with Th: set the circuit average
     u,v=contour(0.73,th); dl=np.hypot(np.diff(u*W2),np.diff(v*np.pi/m*rs)); um,vm=.5*(u[1:]+u[:-1]),.5*(v[1:]+v[:-1])
     pitch=np.hypot(s*xm*um*Bt*rs, m*d*np.sin(np.pi*vm)/rs)/R0/Bt
     Th*=c['mean']/(dl.sum()/(dl/pitch).sum()); s,d=strength(Th); dH*=Th/1e-3; dx*=Th/1e-3
 V={k:np.zeros((NX,ny)) for k in "J g11 g22 g33 g12 g13 g23 g_11 g_22 g_33 g_12 g_13 g_23 Bxy hthe Bpxy Rxy Zxy".split()}
-dy=2*np.pi/ny
+dy=2*np.pi/ny; SH=np.zeros((NX,ny))
 TH=np.array([angles(r) for r in rho])
 for i in range(NX):
     u,v=contour(rho[i],TH[i]); X=u*W2; Y=v*np.pi/m*rs
@@ -94,9 +114,12 @@ for i in range(NX):
     g11=S(gH**2*dl/Bp)/dy/J
     V['J'][i]=J; V['g11'][i]=g11; V['g_11'][i]=1/g11; V['g22'][i]=1/h**2; V['g_22'][i]=(J*B)**2
     V['g33'][i]=B**2/(R0*Bpm)**2; V['g_33'][i]=R0**2; V['g23'][i]=-Bt/(h*Bpm*R0); V['g_23'][i]=Bt*h*R0/Bpm
+    if target=='shadow':  # 1/L, averaged over the volume of each cell. The edge of the shadow is 0.06 wide
+        step=lambda q: .5*(1+np.tanh(q/0.03))
+        SH[i]=S(step(um-pos-tilt*vm)/o.shadow_length*dl/Bp)/S(dl/Bp)
     V['Bxy'][i]=B; V['hthe'][i]=h; V['Bpxy'][i]=Bpm; V['Rxy'][i]=R0+X.reshape(-1)[nf//2:-1:nf]; V['Zxy'][i]=Y.reshape(-1)[nf//2:-1:nf]
 V['g23']*=drift; V['g_23']/=drift
-ix=2+int(np.argmin(abs(rho_e-rl)))
+ix=NX if target=='shadow' else 2+int(np.argmin(abs(rho_e-rl))) if rl>r0+0.5*(rho_e[1]-rho_e[0]) else 0  # 0: no closed surfaces
 D=nc.Dataset(out,'w'); D.createDimension('x',NX); D.createDimension('y',ny)
 for k,v in dict(nx=NX,ny=ny,ixseps1=ix,ixseps2=ix,jyseps1_1=-1,jyseps2_1=ny//2-1,jyseps1_2=ny//2-1,jyseps2_2=ny-1,ny_inner=ny//2,y_boundary_guards=0).items():
     D.createVariable(k,'i4')[...]=v
@@ -106,12 +129,16 @@ vc=2*np.pi*V['J']*dx[:,None]*dy; yc=.5*(ye[1:]+ye[:-1]).reshape(ny,nf).mean(1); 
 shape=np.exp(-((r1-rho[:,None])/0.06)**2)*np.where(np.cos(tc)<0,np.cos(tc)**2,0); shape[:2]=0;shape[-2:]=0
 shape/= (shape*vc)[2:-2].sum(); P,S=(0,0) if o.no_sources else (0.3e6,2e20)
 for k,q in {'Nd+_src':S,'Pd+_src':P/2*2/3,'Pe_src':P/2*2/3}.items(): D.createVariable(k,'f8',('x','y'))[:]=q*shape
+pump=np.zeros((NX,ny)); pump[-3]=1  # Last cells: neutrals can leave the island (recycling component, neutral_pump)
+if target=='shadow': D.createVariable('shadow_inv_length','f8',('x','y'))[:]=SH
+D.createVariable('is_pump','f8',('x','y'))[:]=pump
 for k in ('bxcvx','bxcvy','bxcvz'): D.createVariable(k,'f8',('x','y'))[:]=0.
 nu=V['g_23']*drift/R0**2  # dz/dy along the field
 z0=np.zeros((NX,ny)); z0[:,1:]=np.cumsum(.5*(nu[:,1:]+nu[:,:-1])*dy,1); D.createVariable('zShift','f8',('x','y'))[:]=z0+.5*nu[:,:1]*dy
 D.createVariable('ShiftAngle','f8',('x',))[:]=nu.sum(1)*dy
 D.createVariable('rho','f8',('x',))[:]=rho
-D.createVariable('theta_target','f8',('x',))[:]=TH[:,0]; D.close()  # Angle of the target on each surface
+for k,v in (('theta_target',TH[:,0]),('theta_end',TH[:,-1])): D.createVariable(k,'f8',('x',))[:]=v  # Angles of the target on each surface
+D.close()
 L=(V['J']*V['Bxy']).sum(1)*dy
 vol=2*np.pi*(V['J']*dx[:,None]*dy)[2:-2]
-print(o.config,"largest pitch %.2e"%Th,"ixsep",ix,"circuit length m",L[[2,ix,NX//2,-3]].round(0),"volume m3",vol.sum().round(2),"outer 2 cells, half:",vol[-2:,ny//4:3*ny//4].sum().round(4))
+print(o.config,"largest pitch %.2e"%Th,"ixsep",ix,"circuit length m",L[[2,min(ix,NX-3),NX//2,-3]].round(0),"volume m3",vol.sum().round(2),"outer 2 cells, half:",vol[-2:,ny//4:3*ny//4].sum().round(4))

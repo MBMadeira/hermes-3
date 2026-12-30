@@ -77,6 +77,10 @@ CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* so
                          .withDefault<bool>(true)
                      ? 0.71
                      : 0.0;
+  current_limit = options["current_limit"]
+                      .doc("Limit the parallel current to this fraction of "
+                           "e n sqrt(Te / m_e). 0: no limit")
+                      .withDefault<BoutReal>(0.0);
   diagnose = options["diagnose"].doc("Save the current?").withDefault<bool>(false);
 
   solver->add(phi, "phi");
@@ -135,7 +139,12 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
     // Grad(pe) / ne = Grad(Te) + Te Grad(log ne): exact for a Boltzmann response
     const BoutReal drive = (1. + thermal_coef) * (t1 - t0) + t * log(n1 / n0)
                            - (phi(x, y + 1, 0) - phi(x, y, 0));
-    return sigma_factor * t * sqrt(t) * drive / dl;
+    const BoutReal spitzer = sigma_factor * t * sqrt(t) * drive / dl;
+    if (current_limit > 0.0) {
+      const BoutReal jmax = current_limit * 0.5 * (n0 + n1) * sqrt(t / Me);
+      return spitzer / sqrt(1. + SQ(spitzer / jmax));
+    }
+    return spitzer;
   };
 
   j_ylow = zeroFrom(phi);
@@ -161,6 +170,12 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
                           : 0.5 * (j_ylow(x, y, 0) + j_yhigh(x, y, 0));
       const BoutReal t = floor(Te(x, y, 0), 1e-5);
       heating(x, y, 0) = SQ(jpar(x, y, 0)) / (sigma_factor * t * sqrt(t));
+      if (current_limit > 0.0) {
+        // Friction force that goes with the limited current: j = s / sqrt(1 + (s/jm)^2)
+        const BoutReal ratio =
+            jpar(x, y, 0) / (current_limit * floor(Ne(x, y, 0), 1e-5) * sqrt(t / Me));
+        heating(x, y, 0) /= sqrt(std::max(1. - SQ(ratio), 0.01));
+      }
     }
   }
 
@@ -233,6 +248,11 @@ void CurrentBalance::finally(const Options& state) {
     }
   }
 
+  // Losses of charge in the volume, e.g. target_shadow
+  if (state["fields"].isSet("DivJextra")) {
+    divj += get<Field3D>(state["fields"]["DivJextra"]);
+  }
+
   // The sheath sets phi in the target guard cells to its own extrapolation, and the
   // state shares its data with phi. Restore the zero gradient: otherwise a
   // perpendicular current flows through the targets that the sheath does not see,
@@ -257,6 +277,12 @@ void CurrentBalance::outputVars(Options& state) {
                               {"long_name", "plasma potential"},
                               {"source", "current_balance"}});
   if (diagnose) {
+    set_with_attrs(state["ddt(phi)"], ddt(phi),
+                   {{"time_dimension", "t"},
+                    {"units", "V s^-1"},
+                    {"conversion", Tnorm * get<BoutReal>(state["Omega_ci"])},
+                    {"long_name", "Rate of change of the potential"},
+                    {"source", "current_balance"}});
     set_with_attrs(state["jpar_ylow"], j_ylow,
                    {{"time_dimension", "t"},
                     {"units", "A m^-2"},

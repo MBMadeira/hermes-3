@@ -4,7 +4,7 @@
 
 Adds the potential for which the current is divergence-free in the plasma of the
 restart file, with the same Ohm's law and sheath condition as the current_balance
-and sheath_boundary_simple components. sigma_perp [S/m] must
+and sheath_boundary_simple (or target_shadow) components. sigma_perp [S/m] must
 be the value in BOUT.inp (default 3e-2). Starting from a
 potential that is out of balance forces very short timesteps.
 """
@@ -26,7 +26,9 @@ G = nc.Dataset(sys.argv[2])
 D = nc.Dataset(sys.argv[3], "r+")
 g = lambda k: np.asarray(G[k][2:-2, :])
 J, g11, g_22, dx, dy = (g(k) for k in ("J", "g11", "g_22", "dx", "dy"))
-nopen = int(G["ixseps1"][...]) - 2  # First open row
+nopen = min(int(G["ixseps1"][...]) - 2, J.shape[0])  # First open row
+nopen = max(nopen, 0)
+shadow = g("shadow_inv_length") if "shadow_inv_length" in G.variables else 0 * J
 f = lambda k: np.asarray(D[k][2:-2, 2:-2, 0])
 n = f("Nd+")
 Te, Ti = f("Pe") / n * Tnorm, f("Pd+") / n * Tnorm  # [eV]
@@ -38,7 +40,8 @@ sig = lambda T: 1.96 * qe**2 * 3.44e11 * T**1.5 / (lnL * me)
 area = J / np.sqrt(g_22)
 dl = np.sqrt(g_22) * dy
 
-phi = np.full((nx, ny), 2.8 * Te[nopen:, [0, -1]].mean())
+has_target = nopen < nx
+phi = np.full((nx, ny), 2.8 * (Te[nopen:, [0, -1]] if has_target else Te).mean())
 for iteration in range(100):
     R = np.zeros((nx, ny))  # Net current out of each cell / (dx dz)
     rows, cols, vals = [], [], []
@@ -70,6 +73,11 @@ for iteration in range(100):
         R[o, e] += qe * ns * (np.maximum(s * Mv[o, e], cs) - ve) * area[o, e]
         d = qe * ns * ve / ts * area[o, e]
         add(idx[o, e], idx[o, e], 1.5 * d), add(idx[o, e], idx[o, i], -0.5 * d)
+    # Current to the targets in their shadow
+    ve = np.sqrt(qe * Te / (2 * np.pi * mp / 1836)) * np.exp(-np.maximum(phi, 0) / Te)
+    c = qe * n * shadow * J * dy
+    R += c * (np.sqrt(qe * (Te + Ti) / (2 * mp)) - ve)
+    add(idx, idx, c * ve / Te)
     # Radial current; none through the boundaries
     c = sigma_perp * (J * g11)[:-1] * dy[:-1] / dx[:-1]
     c = 0.5 * (c + sigma_perp * (J * g11)[1:] * dy[1:] / dx[1:])
@@ -86,9 +94,11 @@ for iteration in range(100):
     if abs(step).max() < 1e-6:
         break
 print(f"{iteration + 1} iterations, last change {abs(step).max():.1e} V")
-print("phi [V]: O-point %.0f, outer edge %.0f to %.0f, targets %.0f to %.0f" % (
-    phi[0].mean(), phi[-1].min(), phi[-1].max(),
-    phi[nopen:, [0, -1]].min(), phi[nopen:, [0, -1]].max()))
+print("phi [V]: O-point %.0f, outer edge %.0f to %.0f" % (
+    phi[0].mean(), phi[-1].min(), phi[-1].max()))
+if has_target:
+    ends = phi[nopen:, [0, -1]]
+    print("phi at the targets [V]: %.0f to %.0f" % (ends.min(), ends.max()))
 
 full = np.zeros(D["Nd+"].shape)
 full[2:-2, 2:-2, 0] = phi / Tnorm

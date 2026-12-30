@@ -61,6 +61,7 @@ Tnorm = 100
 
 [current_balance]   # Potential from current balance and Ohm's law
 sigma_perp = 3e-2   # [S/m] Anomalous. Smaller values give grid-scale oscillations of phi
+current_limit = 0.2   # Fraction of e n sqrt(Te/m_e): Spitzer currents are too large where there is little plasma
 diagnose = true
 
 [electron_force_balance]

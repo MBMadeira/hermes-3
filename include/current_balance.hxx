@@ -24,6 +24,8 @@
 /// timesteps, but the ion polarisation current is not represented, so
 /// transients of the potential are not physical.
 ///
+/// If fields:DivJextra is set (target_shadow), it is added to Div( b j_par ).
+///
 /// At the targets the current is the one set by the sheath component:
 /// sum_i Z_i n_i v_i - n_e v_e at the target face.
 ///
@@ -51,6 +53,8 @@ struct CurrentBalance : public NamedComponent<CurrentBalance> {
   ///   - sigma_perp     Anomalous perpendicular conductivity [S/m]. Default 1e-5
   ///   - coulomb_log    Coulomb logarithm in sigma_par. Default 14
   ///   - thermal_force  Include the 0.71 Grad_par(Te) term? Default true
+  ///   - current_limit  Limit |j_par| to this fraction of e n sqrt(Te/m_e), where the
+  ///                    electrons are not collisional. Default 0 (no limit)
   ///   - diagnose       Save the parallel current? Default false
   CurrentBalance(std::string name, Options& alloptions, Solver* solver);
 
@@ -67,6 +71,7 @@ private:
   Field3D sigma_perp;    ///< Normalised perpendicular conductivity
   BoutReal sigma_factor; ///< sigma_par = sigma_factor * Te^(3/2), normalised
   BoutReal thermal_coef; ///< 0.71 or 0
+  BoutReal current_limit; ///< Fraction of e n sqrt(Te/m_e), or 0
   bool diagnose;
 
   /// Sets

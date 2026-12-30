@@ -4,8 +4,8 @@ Work in progress. Extends the 1D island models in `examples/stellarator-1D` to
 two dimensions: radius from the island O-point (x) and angle around it (y), with
 symmetry along the O-point line. The island is treated like a tokamak with a
 large limiter: closed surfaces around the O-point, open ones ending on a target.
-For the W7-X cases the target is a flat plate across the wall side of the island,
-with nothing behind it, so each open surface ends on either side of the O-point.
+For the W7-X cases the target is either a flat plate across the wall side of the island,
+with nothing behind it, or a loss of plasma behind a line (see Target).
 Plasma enters through the outer boundary, on the core-facing half: either
 from a source next to it, or from a density and temperature set outside it.
 
@@ -21,18 +21,25 @@ from a source next to it, or from a density and temperature set outside it.
 
 ## Running
 
-    python3 make_case.py standard --density high     # or low
-    hermes-3 -d standard-highdens-recycling
-    python3 add_potential.py standard-highdens-recycling/BOUT.restart.0.nc standard-highdens-exb/grid.nc standard-highdens-exb/BOUT.restart.0.nc 0.15
-    hermes-3 -d standard-highdens-exb restart
+Standard at low density, one of the cases compared with the helium beam below:
 
-`make_case.py low|standard|high` without `--density` sets up low iota, standard and
-high iota at intermediate density. The low density case converges with the drift at
-30% of its strength (`--drift 0.3`), not at 60% or 100%.
+    python3 make_case.py standard --density low --target shadow --limiter 0.35 --tilt -0.5 --chi 0.3 --neutrals leave
+    hermes-3 -d standard-lowdens-recycling
+    python3 add_potential.py standard-lowdens-recycling/BOUT.restart.0.nc standard-lowdens-exb/grid.nc standard-lowdens-exb/BOUT.restart.0.nc 0.03
+    hermes-3 -d standard-lowdens-exb restart
+
+At high density: `--density high --limiter 0.17 --D 0.1`, the rest as above, and 0.15
+instead of 0.03. `make_case.py low|standard|high` without `--density` sets up low iota,
+standard and high iota at intermediate density, with a plate as target. With the plate
+the low density case converges with the drift only at 30% of its strength
+(`--drift 0.3`); with `--target shadow` it converges at 100%.
 
 Needs PETSc with MUMPS. An optimised BLAS (OpenBLAS) makes the matrix
-factorisation about 8 times faster than the reference one. `--drift 0.3` sets the
-strength of the ExB drift, `--core n T` and `--wall n T` the plasma outside.
+factorisation about 8 times faster than the reference one. Configure with
+`-DHERMES_SLOPE_LIMITER=VanAlbada`: with the default MC limiter Newton stalls at its
+kinks, and the timestep stays short. `--drift 0.3` sets the strength of the ExB drift
+and `--drift -1` reverses it: 1 is forward field in an upper divertor, as seen by the
+helium beam, and -1 a lower divertor. `--core n T` and `--wall n T` set the plasma outside.
 
 The test island with a heating source, without `make_case.py`:
 
@@ -51,8 +58,20 @@ a surface always ends where it meets the plate. The plate is at 35% of the islan
 width outside the O-point (`--limiter`). For standard this gives field lines of 240 to
 360 m from target to target, against 350-440 m from field line tracing with target
 positions inferred from published connection lengths.
+With `--tilt` the plate is not parallel to the separatrix.
+
+`--target shadow` has no wall. All surfaces are closed, and behind a tilted line plasma
+is lost at the rate of field lines of a given length (`--shadow-length`, component
+`target_shadow`). It stands for the region behind the real targets, where field lines
+are short but there is plasma. In Fig. 1 of [1] the line is at 0.17 of the half width
+with a tilt of -0.5, and the field lines behind it are about 40 m long (read by eye).
+
 `--target radial` is the earlier geometry, a thin plate from near the O-point outwards
 with plasma on both faces. It is far from W7-X.
+
+`--neutrals leave`: neutrals that reach the outer boundary are lost. The ionisation
+length is about 7 cm at high and 50 cm at low density (estimates), against an island half
+width of 5 cm. This replaces a recycling coefficient fitted to the density.
 
 ## Plasma outside the island
 
@@ -141,11 +160,49 @@ no drift, steady unless noted. Measured: Fig. 3 of [1], read by eye.
 | the same with `--carbon 0.01` | 26, 20, 16, 15 | 31, 25, 22, 21 | 3, 15 |
 
 The changed cases were restarted from the default one; from a cold start they are slower.
-On the closed surfaces around the O-point Te is flat without a heat sink there, whatever
-the transport or the drift. The measured dip needs a sink inside, or field lines that
-reach a target there too.
+In the case with carbon it radiated only on the open surfaces: `fixed_fraction_carbon` is
+switched off on closed ones by default. `make_case.py` now sets `no_core_radiation = false`.
 
-Without drift each case takes 5-10 minutes on one slow cloud core.
+With the plate Te stays flat for any position from -40% to 35%: near the O-point the
+density at low density is right (`--limiter 0`: 1.7, 1.5, 1.3, 1.2), but Te is 89, 80, 75, 74 eV.
+
+With `--target shadow --tilt -0.5 --neutrals leave`, 32 x 64, at r - r_sep = 2, 3, 4, 4.8 cm
+(core side) | 6.1, 7, 7.65 cm (wall side). The position is `--limiter`. All steady except (*).
+
+| Low density, D = 0.2, chi = 0.3 | Te | n |
+|---|---|---|
+| Measured | 74, 56, 41, 31 \| 29, 44, 52 | 1.7, 1.5, 1.2, 1.1 \| 1.1, 0.9, 0.7 |
+| No drift, -0.2 | 53, 39, 29, 25 \| 22, 25, 31 | 1.7, 1.4, 1.2, 1.1 \| 0.3, 0.2, 0.2 |
+| No drift, 0 | 57, 43, 35, 33 \| 29, 31, 36 | 1.8, 1.5, 1.4, 1.3 \| 0.4, 0.3, 0.3 |
+| No drift, 0.17 | 60, 47, 41, 39 \| 38, 38, 41 | 1.8, 1.6, 1.4, 1.4 \| 0.5, 0.5, 0.4 |
+| No drift, 0.35 | 64, 54, 51, 51 \| 51, 51, 51 | 1.8, 1.6, 1.5, 1.4 \| 0.9, 0.8, 0.7 |
+| No drift, -0.2, `--shadow-length 150 --chi 0.4` | 67, 54, 45, 42 \| 41, 44, 50 | 1.8, 1.5, 1.3, 1.2 \| 0.7, 0.7, 0.7 |
+| Full drift, 0 | 51, 51, 51, 51 \| 45, 44, 44 | 1.8, 1.6, 1.5, 1.4 \| 0.3, 0.2, 0.2 |
+| Full drift, 0.35 | 68, 69, 72, 72 \| 66, 65, 63 | 2.1, 1.9, 1.9, 1.8 \| 0.8, 0.7, 0.6 |
+| Full drift, 0.35, sigma_perp = 1e-3 (*) | 73, 70, 70, 70 \| 68, 67, 66 | 1.9, 1.8, 1.6, 1.6 \| 0.7, 0.6, 0.6 |
+
+| High density, D = 0.1, chi = 0.3 | Te | n |
+|---|---|---|
+| Measured | 29, 26, 21, 18 \| 17, 17, 18 | 49, 32, 22, 20 \| 17, 19, 19 |
+| No drift, -0.2 | 29, 26, 22, 19 \| 3, 2, 2 | 35, 30, 26, 23 \| 11, 10, 10 |
+| No drift, 0.17 | 32, 30, 28, 27 \| 6, 4, 4 | 36, 31, 29, 28 \| 22, 21, 20 |
+| No drift, 0.35 | 32, 30, 29, 28 \| 8, 7, 6 | 38, 33, 31, 31 \| 35, 34, 31 |
+| Full drift, 0 | 26, 24, 22, 21 \| 7, 6, 6 | 38, 36, 36, 35 \| 8, 7, 7 |
+| Full drift, 0.17 | 28, 26, 25, 24 \| 7, 6, 6 | 39, 37, 36, 35 \| 14, 12, 12 |
+| Full drift, 0.17, sigma_perp = 5e-3 | 31, 29, 28, 27 \| 10, 8, 8 | 44, 42, 41, 40 \| 11, 9, 8 |
+
+- Low density: Te is hollow as measured, but only without the drift. The full drift
+  flattens Te and removes the dip, at any position.
+- Low density with the drift and the line at -0.2: the island empties (n = 2e17 m^-3 with
+  the 150 m, steady).
+- High density: the core side agrees in Te, with and without drift. The wall side stays too
+  cold, and with the drift the density is too flat on the core side.
+- The electric field depends on sigma_perp. At low density it is 0.3 kV/m (rms) with 3e-2
+  S/m and 1.3 kV/m, at most 4 kV/m, with 1e-3; [1] infers 1-6 kV/m from Te.
+- D, chi, the position and the length behind the line are chosen to fit.
+
+Each case takes 3-10 minutes on one slow cloud core, with the drift too (the low density
+ones above from a cold start: 3.5 minutes without and 8 with it).
 
 ## Turbulence
 
@@ -162,14 +219,16 @@ hours per millisecond and thousand cells.
 
 - Next to the limiter tip and on the target from which the drift points away, w is
   several to tens of sound speeds. The plasma there is emptied, and this is what stops
-  the low density case at full drift strength.
-- The core side of the island is too hot, and Te is not hollow as measured at low
-  density. There are no impurities.
+  the low density case at full drift strength with the plate.
+- With the full drift Te is not hollow as measured at low density.
+- With `--target shadow` the flow to the target is a loss in the volume: there is no sheath,
+  strike point or target flux profile.
 - The power is low: without drift 0.2 MW (low density) and 0.65 MW (high density) enter
   through the core side of the five islands, against 1 and 4 MW of heating. The outermost
   3% of the island, next to the separatrix, is not in the grid.
 - The potential has zero gradient at the outer boundary, so the radial electric field of
-  the confined plasma does not act on the island.
+  the confined plasma does not act on the island. With sigma_perp = 3e-2 S/m a potential set
+  there would reach across the whole island (by estimate, 18 cm); 1 cm needs about 1e-4 S/m.
 - On closed surfaces the radial electric field relaxes to zero (no diamagnetic or
   neoclassical currents). No curvature drift.
 - The anomalous viscosity (`Div_a_Grad_perp_upwind_flows`) takes the density from

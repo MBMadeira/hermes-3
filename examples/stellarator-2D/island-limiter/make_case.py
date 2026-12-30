@@ -3,8 +3,10 @@ outside the island taken from measurements instead of a heating source.
 
     python3 make_case.py low|standard|high [--density low|high] [--drift f]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
-                         [--core n T] [--wall n T] [--target plate|radial]
-                         [--limiter 0.35] [--recycling 0.95] [--carbon 0]
+                         [--core n T] [--wall n T] [--target plate|radial|shadow]
+                         [--limiter 0.35] [--tilt 0] [--shadow-length 60]
+                         [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
+                         [--sigma-perp s]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
@@ -16,9 +18,14 @@ arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW and 6e19 m^-3 at 4 MW, with
 their D = 0.2 and chi = 1.5 m^2/s. The directories are then called
 standard-lowdens-* and standard-highdens-*.
 Then prints the commands to run.
---limiter: distance of the target from the O-point, over the island half width.
+--target: plate and radial are walls, shadow is a loss behind a line (see
+make_grid.py). --limiter: distance of the target or of that line from the O-point,
+over the island half width. --tilt: its tilt. --shadow-length: length of the field
+lines behind the line [m].
+--neutrals leave: neutrals that reach the outer boundary leave the island. keep: they
+are reflected there.
 --recycling: fraction of the target flux that comes back as neutrals ionised inside
-the island. --carbon: fixed carbon fraction for radiation.
+the island. --carbon: fixed carbon fraction for radiation, on all surfaces.
 """
 import argparse, os, re, subprocess, sys
 
@@ -48,7 +55,11 @@ p.add_argument("--drift", type=float, default=1.0)
 p.add_argument("--nx", type=int, default=32)
 p.add_argument("--ny", type=int, default=64)
 p.add_argument("--density", choices=SCAN)
-p.add_argument("--target", choices=("plate", "radial"), default="plate")
+p.add_argument("--target", choices=("plate", "radial", "shadow"), default="plate")
+p.add_argument("--tilt", type=float, default=0.0)
+p.add_argument("--shadow-length", type=float, default=60.0)
+p.add_argument("--neutrals", choices=("keep", "leave"), default="keep")
+p.add_argument("--sigma-perp", type=float)
 p.add_argument("--limiter", type=float)
 p.add_argument("--recycling", type=float, default=0.95)
 p.add_argument("--carbon", type=float, default=0.0)
@@ -64,7 +75,7 @@ D = o.D or (0.2 if o.density else 0.5)
 (nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
 # Anomalous perpendicular conductivity [S/m]: larger at high density, as for an ion
 # viscosity. With 3e-2 the high density case does not converge at the target
-sigma = 0.15 if o.density == "high" else 0.03
+sigma = o.sigma_perp or (0.15 if o.density == "high" else 0.03)
 name = o.config + (f"-{o.density}dens" if o.density else "")
 
 
@@ -79,13 +90,16 @@ for case in ("recycling", "exb"):
     os.makedirs(d, exist_ok=True)
     subprocess.run([sys.executable, f"{here}/make_grid.py", str(o.nx), str(o.ny), f"{d}/grid.nc",
                     "--config", o.config, "--no-sources", "--target", o.target,
-                    *(["--limiter", str(o.limiter)] if o.limiter else []),
+                    *(["--limiter", str(o.limiter)] if o.limiter is not None else []),
+                    "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
                     "--drift", str(o.drift if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
-    # O-point starts at the target and is packed towards it.
+    # O-point goes from one end of the target to the other and is packed towards it,
+    # except with the shadow, where it is uniform.
     with Dataset(f"{d}/grid.nc") as g:
-        a = float(g["theta_target"][-1])
-    side = f"0.5 * (1 - tanh(cos({a:.4f} + {1 - a / np.pi:.4f}*(y - 0.75*sin(y))) / 0.2))"
+        a, b = float(g["theta_target"][-1]), float(g["theta_end"][-1])
+    yy = "y" if o.target == "shadow" else "(y - 0.75*sin(y))"
+    side = f"0.5 * (1 - tanh(cos({a:.4f} + {(b - a) / 2 / np.pi:.4f}*{yy}) / 0.2))"
     t = open(f"{here}/{case}/BOUT.inp").read()
     t = "# Made by make_case.py\n" + t[t.index("nout"):]
     t = re.sub(r"(?m)^file = .*", f"file = {d}/grid.nc\nside = {side}   # 1: core side", t)
@@ -101,9 +115,20 @@ for case in ("recycling", "exb"):
     t = re.sub(r"(?m)^target_recycle_multiplier = .*", f"target_recycle_multiplier = {o.recycling}", t)
     if o.carbon > 0:
         t = t.replace("recycling)\nnormalise", "recycling, fixed_fraction_carbon)\nnormalise")
-        t += f"\n[fixed_fraction_carbon]\nfraction = {o.carbon}\ndiagnose = true\n"
+        t += f"\n[fixed_fraction_carbon]\nfraction = {o.carbon}\nno_core_radiation = false\ndiagnose = true\n"
         assert "recycling, fixed_fraction_carbon)" in t
     t = t.replace("sigma_perp = 3e-2", f"sigma_perp = {sigma}")
+    if o.target == "shadow":
+        assert t.count("sheath_boundary_simple,") == 1
+        t = t.replace("sheath_boundary_simple,", "target_shadow,")
+        t += f"\n[target_shadow]\nrecycle_multiplier = {o.recycling}\ndiagnose = true\n"
+        if case == "exb":
+            t = re.sub(r"(?m)^([ar]tol) = \S+.*", r"\1 = 1e-5", t)
+    if o.neutrals == "leave":
+        assert t.count("target_recycle = true\n") == 1
+        t = t.replace("target_recycle = true\n", "target_recycle = true\nsol_recycle = true\n"
+                      "sol_recycle_multiplier = 1\nneutral_pump = true\n"
+                      "pump_recycle_multiplier = 0\n")
     if "lag_limiter_gradient" not in t:
         t = t.replace("type = neutral_mixed", "type = neutral_mixed\nlag_limiter_gradient = true")
     t = re.sub(r"(?m)^nout = .*\ntimestep = .*",
