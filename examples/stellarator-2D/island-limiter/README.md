@@ -116,6 +116,35 @@ D = 0.2 its timestep stays at 10-20 microseconds and it was not run to steady st
 targets that the sheath did not see. Results with drift from before then are wrong; the
 total target current was off by about 10% of the ion current in the cases checked.
 
+## Comparison with the helium beam
+
+Te [eV] and density [1e18 m^-3] on a line through the O-point (at r - r_sep = 5.45 cm),
+no drift, steady unless noted. Measured: Fig. 3 of [1], read by eye.
+
+| Low density | Te at 2, 3, 4, 4.8 cm | n at 2, 3, 4, 4.8 cm |
+|---|---|---|
+| Measured | 74, 56, 41, 31 | 1.7, 1.5, 1.2, 1.1 |
+| Default (`--limiter 0.35 --chi 1.5 --recycling 0.95`) | 83, 76, 73, 72 | 2.3, 2.3, 2.3, 2.4 |
+| `--limiter 0.2` | 79, 70, 64, 63 | 2.3, 2.3, 2.3, 2.2 |
+| `--chi 0.3` | 50, 39, 35, 34 | 2.3, 2.3, 2.3, 2.3 |
+| `--recycling 0.4` | 91, 86, 84, 83 | 1.9, 1.8, 1.7, 1.6 |
+| `--limiter 0.13 --chi 0.5 --recycling 0.4` | 67, 54, 47, 45 | 1.9, 1.7, 1.6, 1.5 |
+
+| High density | Te at 2, 3, 4, 4.8 cm | n at 2, 3, 4, 4.8 cm | Te, n at 6.1 cm |
+|---|---|---|---|
+| Measured | 29, 26, 21, 18 | 49, 32, 22, 20 | 17, 17 |
+| Default (`--limiter 0.35 --D 0.2 --chi 1.5 --recycling 0.95`) | 35, 34, 34, 32 | 46, 45, 45, 51 | 8, 160 |
+| `--limiter 0.2` | 34, 33, 33, 31 | 45, 43, 42, 46 | 9, 106 |
+| `--limiter 0.6` | 35, 35, 35, 33 | 48, 47, 47, 54 | 9, 178 |
+| `--recycling 0.4` | 35, 35, 34, 33 | 44, 41, 39, 39 | 20, 37 |
+| `--limiter 0.2 --D 0.05 --chi 0.3 --recycling 0.4` | 32, 30, 29, 27 | 30, 23, 19, 18 | 13, 13 |
+| the same with `--carbon 0.01` | 26, 20, 16, 15 | 31, 25, 22, 21 | 3, 15 |
+
+The changed cases were restarted from the default one; from a cold start they are slower.
+On the closed surfaces around the O-point Te is flat without a heat sink there, whatever
+the transport or the drift. The measured dip needs a sink inside, or field lines that
+reach a target there too.
+
 Without drift each case takes 5-10 minutes on one slow cloud core.
 
 ## Turbulence

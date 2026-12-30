@@ -4,6 +4,7 @@ outside the island taken from measurements instead of a heating source.
     python3 make_case.py low|standard|high [--density low|high] [--drift f]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
                          [--core n T] [--wall n T] [--target plate|radial]
+                         [--limiter 0.35] [--recycling 0.95] [--carbon 0]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
@@ -15,6 +16,9 @@ arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW and 6e19 m^-3 at 4 MW, with
 their D = 0.2 and chi = 1.5 m^2/s. The directories are then called
 standard-lowdens-* and standard-highdens-*.
 Then prints the commands to run.
+--limiter: distance of the target from the O-point, over the island half width.
+--recycling: fraction of the target flux that comes back as neutrals ionised inside
+the island. --carbon: fixed carbon fraction for radiation.
 """
 import argparse, os, re, subprocess, sys
 
@@ -45,6 +49,9 @@ p.add_argument("--nx", type=int, default=32)
 p.add_argument("--ny", type=int, default=64)
 p.add_argument("--density", choices=SCAN)
 p.add_argument("--target", choices=("plate", "radial"), default="plate")
+p.add_argument("--limiter", type=float)
+p.add_argument("--recycling", type=float, default=0.95)
+p.add_argument("--carbon", type=float, default=0.0)
 p.add_argument("--D", type=float)
 p.add_argument("--chi", type=float, default=1.5)
 p.add_argument("--core", type=float, nargs=2)
@@ -72,6 +79,7 @@ for case in ("recycling", "exb"):
     os.makedirs(d, exist_ok=True)
     subprocess.run([sys.executable, f"{here}/make_grid.py", str(o.nx), str(o.ny), f"{d}/grid.nc",
                     "--config", o.config, "--no-sources", "--target", o.target,
+                    *(["--limiter", str(o.limiter)] if o.limiter else []),
                     "--drift", str(o.drift if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
     # O-point starts at the target and is packed towards it.
@@ -90,6 +98,11 @@ for case in ("recycling", "exb"):
         assert n == 1, sec
     t = re.sub(r"(?m)^anomalous_D = .*", f"anomalous_D = {D}", t)
     t = re.sub(r"(?m)^anomalous_chi = .*", f"anomalous_chi = {o.chi}", t)
+    t = re.sub(r"(?m)^target_recycle_multiplier = .*", f"target_recycle_multiplier = {o.recycling}", t)
+    if o.carbon > 0:
+        t = t.replace("recycling)\nnormalise", "recycling, fixed_fraction_carbon)\nnormalise")
+        t += f"\n[fixed_fraction_carbon]\nfraction = {o.carbon}\ndiagnose = true\n"
+        assert "recycling, fixed_fraction_carbon)" in t
     t = t.replace("sigma_perp = 3e-2", f"sigma_perp = {sigma}")
     if "lag_limiter_gradient" not in t:
         t = t.replace("type = neutral_mixed", "type = neutral_mixed\nlag_limiter_gradient = true")
