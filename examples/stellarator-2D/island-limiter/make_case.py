@@ -3,10 +3,10 @@ outside the island taken from measurements instead of a heating source.
 
     python3 make_case.py low|standard|high [--density low|high] [--drift f]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
-                         [--core n T] [--wall n T] [--target plate|radial|shadow]
+                         [--core n T] [--wall n T] [--target plate|radial|shadow|traced]
                          [--limiter 0.35] [--tilt 0] [--shadow-length 60]
                          [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
-                         [--sigma-perp s]
+                         [--sigma-perp s] [--D-centre D0] [--chi-centre chi0]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
@@ -20,10 +20,13 @@ standard-lowdens-* and standard-highdens-*.
 Then prints the commands to run.
 --target: plate and radial are walls, shadow is a loss behind a line (see
 make_grid.py). --limiter: distance of the target or of that line from the O-point,
-over the island half width. --tilt: its tilt. --shadow-length: length of the field
+over the island half width. traced (standard only): the shadow of the real targets on
+the flux surfaces of the island; use --shadow-length 40. --tilt: its tilt. --shadow-length: length of the field
 lines behind the line [m].
 --neutrals leave: neutrals that reach the outer boundary leave the island. keep: they
 are reflected there.
+--D-centre, --chi-centre: values at the O-point. D and chi then rise linearly with the
+flux to --D and --chi at the separatrix.
 --recycling: fraction of the target flux that comes back as neutrals ionised inside
 the island. --carbon: fixed carbon fraction for radiation, on all surfaces.
 """
@@ -55,7 +58,7 @@ p.add_argument("--drift", type=float, default=1.0)
 p.add_argument("--nx", type=int, default=32)
 p.add_argument("--ny", type=int, default=64)
 p.add_argument("--density", choices=SCAN)
-p.add_argument("--target", choices=("plate", "radial", "shadow"), default="plate")
+p.add_argument("--target", choices=("plate", "radial", "shadow", "traced"), default="plate")
 p.add_argument("--tilt", type=float, default=0.0)
 p.add_argument("--shadow-length", type=float, default=60.0)
 p.add_argument("--neutrals", choices=("keep", "leave"), default="keep")
@@ -65,11 +68,17 @@ p.add_argument("--recycling", type=float, default=0.95)
 p.add_argument("--carbon", type=float, default=0.0)
 p.add_argument("--D", type=float)
 p.add_argument("--chi", type=float, default=1.5)
+p.add_argument("--D-centre", type=float)
+p.add_argument("--chi-centre", type=float)
 p.add_argument("--core", type=float, nargs=2)
 p.add_argument("--wall", type=float, nargs=2)
 o = p.parse_args()
 if o.density and o.config != "standard":
     p.error("--density is for standard")
+closed = o.target in ("shadow", "traced")  # No wall
+if o.target == "traced" and o.config != "standard":
+    p.error("--target traced is for standard")
+profile = o.D_centre is not None or o.chi_centre is not None
 values = SCAN[o.density] if o.density else VALUES[o.config]
 D = o.D or (0.2 if o.density else 0.5)
 (nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
@@ -91,6 +100,8 @@ for case in ("recycling", "exb"):
     subprocess.run([sys.executable, f"{here}/make_grid.py", str(o.nx), str(o.ny), f"{d}/grid.nc",
                     "--config", o.config, "--no-sources", "--target", o.target,
                     *(["--limiter", str(o.limiter)] if o.limiter is not None else []),
+                    *(["--D", str(D if o.D_centre is None else o.D_centre), str(D), "--chi",
+                       str(o.chi if o.chi_centre is None else o.chi_centre), str(o.chi)] if profile else []),
                     "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
                     "--drift", str(o.drift if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
@@ -98,7 +109,7 @@ for case in ("recycling", "exb"):
     # except with the shadow, where it is uniform.
     with Dataset(f"{d}/grid.nc") as g:
         a, b = float(g["theta_target"][-1]), float(g["theta_end"][-1])
-    yy = "y" if o.target == "shadow" else "(y - 0.75*sin(y))"
+    yy = "y" if closed else "(y - 0.75*sin(y))"
     side = f"0.5 * (1 - tanh(cos({a:.4f} + {(b - a) / 2 / np.pi:.4f}*{yy}) / 0.2))"
     t = open(f"{here}/{case}/BOUT.inp").read()
     t = "# Made by make_case.py\n" + t[t.index("nout"):]
@@ -112,13 +123,15 @@ for case in ("recycling", "exb"):
         assert n == 1, sec
     t = re.sub(r"(?m)^anomalous_D = .*", f"anomalous_D = {D}", t)
     t = re.sub(r"(?m)^anomalous_chi = .*", f"anomalous_chi = {o.chi}", t)
+    if profile:  # The input would override the grid
+        t = re.sub(r"(?m)^anomalous_(D|chi) = .*\n", "", t)
     t = re.sub(r"(?m)^target_recycle_multiplier = .*", f"target_recycle_multiplier = {o.recycling}", t)
     if o.carbon > 0:
         t = t.replace("recycling)\nnormalise", "recycling, fixed_fraction_carbon)\nnormalise")
         t += f"\n[fixed_fraction_carbon]\nfraction = {o.carbon}\nno_core_radiation = false\ndiagnose = true\n"
         assert "recycling, fixed_fraction_carbon)" in t
     t = t.replace("sigma_perp = 3e-2", f"sigma_perp = {sigma}")
-    if o.target == "shadow":
+    if closed:
         assert t.count("sheath_boundary_simple,") == 1
         t = t.replace("sheath_boundary_simple,", "target_shadow,")
         t += f"\n[target_shadow]\nrecycle_multiplier = {o.recycling}\ndiagnose = true\n"

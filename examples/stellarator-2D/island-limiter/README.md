@@ -66,6 +66,21 @@ is lost at the rate of field lines of a given length (`--shadow-length`, compone
 are short but there is plasma. In Fig. 1 of [1] the line is at 0.17 of the half width
 with a tilt of -0.5, and the field lines behind it are about 40 m long (read by eye).
 
+`--target traced` (standard) is the shadow with its real shape. The helium beam looks at a
+cross section with a target: the gas nozzles are in the target, which is drawn in Fig. 1
+of [1]. That plane is at a toroidal angle of 12 degrees (from the O-point position). The
+edge of the shadow in the figure was read by eye and put on flux surfaces of the vacuum
+field of the standard configuration, traced from the coils. On each surface it starts at
+0.62-0.64 of the circuit, counted from the core side, where the field line meets this
+target, and ends near 0.36-0.38, the mirror image in the other divertor. The straight line
+of `--target shadow` does not have this shape. On the beam through the O-point the shadow
+starts at r - r_sep = 6.6 cm, as the confined region of [1] ends there, and the target is
+at 8.3 cm. Field lines in the shadow are about 40 m long (`--shadow-length 40`). The half
+width (4.0 cm) and the length of the circuits (392 m at the O-point) are also traced.
+
+`--D-centre` and `--chi-centre` make D and chi rise linearly with the flux from the
+O-point to the separatrix (`--D`, `--chi`).
+
 `--target radial` is the earlier geometry, a thin plate from near the O-point outwards
 with plasma on both faces. It is far from W7-X.
 
@@ -200,6 +215,33 @@ With `--target shadow --tilt -0.5 --neutrals leave`, 32 x 64, at r - r_sep = 2, 
 - The electric field depends on sigma_perp. At low density it is 0.3 kV/m (rms) with 3e-2
   S/m and 1.3 kV/m, at most 4 kV/m, with 1e-3; [1] infers 1-6 kV/m from Te.
 - D, chi, the position and the length behind the line are chosen to fit.
+- The edge density and temperature are set at the separatrix, 2 cm outside the first measured
+  point. The model does not have to agree there.
+
+### Real shadow, D(r) fitted
+
+`--target traced --shadow-length 40 --neutrals leave`, model taken along the real beam. Edge
+density and temperature, and D at the O-point and at the separatrix, fitted to the helium
+beam with chi = 1.5 D, no drift (32 x 64, steady). The edge values had a prior (2.4e18
+m^-3, 110 eV and 5.5e19 m^-3, 36 eV, 15-20%) and the density at most 6e19 m^-3. Last column:
+rms of ln(model/measured) in Te and n.
+
+| | Edge n, T | D O-point, separatrix | Te at 2, 3, 4, 4.8 \| 6.1, 7, 7.65 cm | n | rms |
+|---|---|---|---|---|---|
+| Low, measured | | | 74, 56, 41, 31 \| 29, 44, 52 | 1.7, 1.5, 1.2, 1.1 \| 1.1, 0.9, 0.7 | |
+| Low, D(r) | 3.2e18, 156 eV | 0.006, 0.26 | 82, 57, 38, 33 \| 32, 33, 45 | 2.3, 1.8, 1.3, 1.1 \| 1.1, 0.6, 0.5 | 0.16, 0.21 |
+| Low, D uniform | 4.7e18, 193 eV | 0.076 | 72, 50, 38, 36 \| 34, 32, 38 | 2.4, 1.8, 1.5, 1.4 \| 0.8, 0.6, 0.5 | 0.21, 0.29 |
+| Low, full drift, D(r) | 2.4e18, 110 eV | 0.005, 0.27 | 66, 68, 70, 71 \| 60, 59, 58 | 1.9, 1.8, 1.7, 1.7 \| 0.5, 0.4, 0.4 | 0.56, 0.50 |
+| High, measured | | | 29, 26, 21, 18 \| 17, 17, 18 | 49, 32, 22, 20 \| 17, 19, 19 | |
+| High, D(r) | 6e19, 49 eV | 0.008, 0.12 | 40, 34, 28, 26 \| 11, 8, 8 | 41, 32, 23, 20 \| 20, 13, 11 | 0.47, 0.21 |
+| High, full drift, D(r) | 5.5e19, 40 eV | 0.008, 0.12 | 27, 26, 25, 25 \| 11, 9, 9 | 33, 32, 32, 32 \| 8, 7, 6 | 0.38, 0.63 |
+
+- The fit at low density prefers little transport at the O-point. D there is only known to be
+  small (below about 0.02 m^2/s).
+- At high density the recycling in the shadow was fitted too and went to its limit (30%, against
+  95% elsewhere and with the drift): the wall side is too cold without it.
+- With the full drift the density and Te are flat in front of the shadow at both densities,
+  whatever D is.
 
 Each case takes 3-10 minutes on one slow cloud core, with the drift too (the low density
 ones above from a cold start: 3.5 minutes without and 8 with it).
