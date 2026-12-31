@@ -202,7 +202,7 @@ What the comparison does not say:
 - At high density the solution is close to a thermal instability of the carbon radiation. The same input has a cold solution too (see
   Running), and 0.95% instead of 0.85% of carbon at the O-point with an edge 1 eV colder leads there. So this case is fragile.
 - **The power is far too low**: 0.14 MW in all islands against 1 and 4 MW of heating. With the measured profiles, more power needs a larger chi and
-  a stronger sink. Heat that goes directly along the separatrix to the targets (the outer 3% of the island is not in the grid) could be a part of it.
+  a stronger sink. A test at low density with D, chi and the loss in the shadow 4 times larger carries 0.36 MW, but Te at the O-point is then 60 eV. Heat that goes directly along the separatrix to the targets (the outer 3% of the island is not in the grid) could be a part of it.
 - The profile between 4.8 and 6.1 cm is interpolated across the hole at the O-point.
 
 `helium-beam/fit_profiles.py` makes the fits, `helium-beam/plot_profiles.py` the figure.
@@ -245,9 +245,9 @@ cells). The model does not break:
 
 **W7-X size, for a cluster**: `w7x_128x36.nc`, 128 x 36 x 96 cells of 0.3-0.4 mm (a bit more than the ion sound
 gyroradius at 25 eV), gradients of the high density case. Edit the marked lines in `job.sh` and submit it.
-Measured here: 1 microsecond takes 4 minutes on one slow core. 0.3 ms, about 50 growth times of the small island, are then 20 core
-hours at this timestep and perhaps 100 once there is turbulence (estimate): a few hours on one node. Only the first 3 microseconds have been
-run at this size. Look first at the growth of the seeded modes and at the average phi, which should not rise steadily.
+The first 11 microseconds, on one core here: seeded modes with wavelengths of 2 to 5 mm grow at about 1e5 1/s, longer ones more slowly, and
+the average phi stays below 2 V. Saturation needs 0.1 ms or more. 1 microsecond takes 3-4 minutes on one slow core. 0.3 ms are
+then 20 core hours at this timestep and perhaps 100 once there is turbulence (estimate): a few hours on one node.
 
 Turbulence runs made before December 31, 2026 are wrong: the currents in the coil file are relative, and the field in the grid was 15-20 T
 instead of 2.5 T (`w7x.py` now scales it). This does not affect traced field lines or the 2D model.
