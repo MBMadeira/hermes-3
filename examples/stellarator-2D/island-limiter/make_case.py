@@ -1,14 +1,14 @@
 """Set up the runs of one W7-X configuration, with the density and temperature
 outside the island taken from measurements instead of a heating source.
 
-    python3 make_case.py low|standard|high [--density low|high] [--drift f]
+    python3 make_case.py low|standard|high [--density low|high] [--drift f] [--field forward|reversed]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
                          [--core n T] [--wall n T] [--target plate|radial|shadow|traced]
                          [--limiter 0.35] [--tilt 0] [--shadow-length 60] [--hole 0.12]
                          [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
                          [--sigma-perp s] [--phi-viscosity nu] [--D-centre D0] [--chi-centre chi0]
                          [--nu nu] [--shadow-recycling R] [--gas n] [--carbon-centre f0] [--carbon-ntau n_e_tau]
-                         [--conduction-limit heat|all] [--exb-fraction f] [--exb-from rho]
+                         [--conduction-limit heat|all] [--two-point] [--exb-fraction f] [--exb-from rho]
                          [--secondary-yield y] [--name directory-prefix]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
@@ -21,13 +21,16 @@ arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW and 6e19 m^-3 at 4 MW, with
 their D = 0.2 and chi = 1.5 m^2/s. The directories are then called
 standard-lowdens-* and standard-highdens-*.
 Then prints the commands to run.
+--field: direction of the magnetic field, for the upper divertor. forward: counter-clockwise from above. The programs of Flom et al. had
+reversed field (Killer et al., Nucl. Fusion 65 (2025) 056026). The other field gives the mirror image.
 --target: plate and radial are walls, shadow is a loss behind a line (see
 make_grid.py). --limiter: distance of the target or of that line from the O-point,
 over the island half width. traced (standard only): the shadow of the real targets on
 the flux surfaces of the island; use --shadow-length 40. --tilt: its tilt. --shadow-length: length of the field
 lines behind the line [m]. --conduction-limit heat: the heat that goes to the targets in the shadow beyond
 the enthalpy of the particles is limited by conduction along the field; all: the particles too.
---exb-fraction: part of the ExB flow through the shadow that is stopped by targets; with --exb-from rho it
+--two-point: calculate the plasma at the targets from the balances along the field line, instead of using that of
+the cell for the sheath; replaces --conduction-limit. --exb-fraction: part of the ExB flow through the shadow that is stopped by targets; with --exb-from rho it
 rises from 0 there to this value at the separatrix. --secondary-yield: secondary electrons from the targets,
 relative to graphite. See target_shadow.hxx.
 --sigma-perp [S/m], --phi-viscosity [m^2/s]: perpendicular current in the potential, see current_balance.hxx.
@@ -77,6 +80,7 @@ GAS_ENERGY = 3.0  # [eV]: atoms from the dissociation of molecules
 p = argparse.ArgumentParser()
 p.add_argument("config", choices=VALUES)
 p.add_argument("--drift", type=float, default=1.0)
+p.add_argument("--field", choices=("forward", "reversed"), default="forward")
 p.add_argument("--nx", type=int, default=32)
 p.add_argument("--ny", type=int, default=64)
 p.add_argument("--density", choices=SCAN)
@@ -90,6 +94,7 @@ p.add_argument("--exb-fraction", type=float, default=0.0)
 p.add_argument("--exb-from", type=float)
 p.add_argument("--secondary-yield", type=float, default=0.0)
 p.add_argument("--conduction-limit", choices=("heat", "all"))
+p.add_argument("--two-point", action="store_true")
 p.add_argument("--limiter", type=float)
 p.add_argument("--hole", type=float, default=0.12)
 p.add_argument("--recycling", type=float, default=0.95)
@@ -142,7 +147,7 @@ for case in ("recycling", "exb"):
                     *(["--D", str(D if o.D_centre is None else o.D_centre), str(D), "--chi",
                        str(o.chi if o.chi_centre is None else o.chi_centre), str(o.chi)] if profile else []),
                     "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
-                    "--drift", str(o.drift if case == "exb" else 1.0)], check=True)
+                    "--drift", str(o.drift * (-1 if o.field == "reversed" else 1) if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
     # O-point goes from one end of the target to the other and is packed towards it,
     # except with the shadow, where it is uniform.
@@ -207,6 +212,8 @@ for case in ("recycling", "exb"):
     if closed:
         assert t.count("sheath_boundary_simple,") == 1
         t = t.replace("sheath_boundary_simple,", "target_shadow,")
+        t, n = re.subn(r"(?m)^\[sheath_boundary_simple\]\n(?:(?!\[).*\n)*", "", t)  # Unused options are an error
+        assert n == 1
         t += ("\n[target_shadow]\nrecycle_multiplier = "
               f"{o.recycling if o.shadow_recycling is None else o.shadow_recycling}\ndiagnose = true\n")
         if o.secondary_yield:
@@ -214,6 +221,8 @@ for case in ("recycling", "exb"):
         if o.conduction_limit:
             t = t.replace("[target_shadow]\n", "[target_shadow]\nconduction_limit = true\n"
                           f"limit_particles = {str(o.conduction_limit == 'all').lower()}\n")
+        if o.two_point:
+            t = t.replace("[target_shadow]\n", "[target_shadow]\ntwo_point = true\n")
         if case == "exb" and o.exb_fraction:
             t = t.replace("[target_shadow]\n", f"[target_shadow]\nexb_drift = binormal_exb_drift\nexb_fraction = {o.exb_fraction}\n")
         if case == "exb":

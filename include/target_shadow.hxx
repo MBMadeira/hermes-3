@@ -8,6 +8,7 @@
 
 #include "binormal_exb_drift.hxx"
 #include "component.hxx"
+#include "field_line_targets.hxx"
 
 /// Loss of plasma to targets that cover only part of the ignored direction
 ///
@@ -57,6 +58,15 @@
 /// `secondary_yield`, and at most 0.8. A magnetic field at grazing incidence sends
 /// some of the electrons back to the target: that is a smaller secondary_yield.
 ///
+/// With `two_point = true` the plasma at the targets is not that of the cell. The cell values
+/// are taken as the averages over a field line between two targets; the temperature, density
+/// and flow at its ends follow from the balance of heat, pressure and particles, and the
+/// potential from Ohm's law along the line: see field_line_targets.hxx. The losses are then
+/// those at the targets, and conduction_limit is not used. L is one over the largest
+/// shadow_inv_length; where that is smaller, only a part of the lines goes to the targets.
+/// Without a gradient along the line phi is 3.4 Te and not 2.8 Te, because it includes the
+/// drop in front of the sheath; with a cold target it is lower.
+///
 ///   - Neutrals: a fraction `recycle_multiplier` comes back in the same place
 ///
 /// Must come after the species and after the component that sets the potential.
@@ -68,6 +78,8 @@ struct TargetShadow : public NamedComponent<TargetShadow> {
   ///   - recycle_multiplier   Default 0.95
   ///   - recycle_energy       [eV]. Default 3
   ///   - gamma_i, gamma_e     Sheath heat transmission. Default 3.5, 4.8
+  ///   - two_point            Solve for the plasma at the targets? Default false
+  ///   - ionisation_cost      Heat per ionisation in front of the targets, two_point only [eV]. Default 30
   ///   - conduction_limit     Default false
   ///   - limit_particles      Include the particles in the limit? Default true
   ///   - kappa_0              Heat conductivity at 1 eV [W m^-1 eV^-7/2]. Default 2000
@@ -86,11 +98,14 @@ private:
   Field3D inv_length; ///< 1 / L, normalised
   BoutReal recycle_multiplier, recycle_energy;
   BoutReal gamma_i, gamma_e;
-  bool conduction_limit;   ///< Limit the losses by heat conduction to the targets?
-  bool limit_particles;    ///< Limit the particle losses too?
-  BoutReal conducted;      ///< P_c = conducted Te^(7/2) / L^2, normalised
+  bool conduction_limit;    ///< Limit the losses by heat conduction to the targets?
+  bool limit_particles;     ///< Limit the particle losses too?
+  BoutReal conducted;       ///< P_c = conducted Te^(7/2) / L^2, normalised
   BoutReal temperature_eV;  ///< Tnorm, for the yield
   BoutReal secondary_yield; ///< Multiplies the secondary electron yield of graphite
+  bool two_point;           ///< Solve for the plasma at the targets?
+  BoutReal line_inv_length; ///< Largest 1 / L. For two_point
+  FieldLineTargets::Parameters line{}; ///< For two_point
   BoutReal exb_fraction;   ///< Fraction of the drift that is stopped by targets
   Field3D exb_weight;      ///< Its dependence on position, from the grid
   BinormalExBSettings exb; ///< The drift, if exb_fraction > 0
@@ -98,6 +113,9 @@ private:
 
   Field3D ion_loss, electron_loss; ///< Particle losses
   Field3D energy_loss;             ///< Ions and electrons
+  Field3D target_temperature;      ///< Te at the targets, with two_point
+  Field3D target_phi;              ///< Potential at the edge of the sheath
+  Field3D target_convected;        ///< Part of the ions at the targets from far away
 
   void transform_impl(GuardedOptions& state) override;
 };

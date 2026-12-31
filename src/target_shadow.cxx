@@ -1,6 +1,7 @@
 #include "../include/target_shadow.hxx"
 
 #include "../include/component.hxx"
+#include "../include/field_line_targets.hxx"
 #include "../include/guarded_options.hxx"
 #include "../include/hermes_utils.hxx"
 #include "../include/permissions.hxx"
@@ -33,6 +34,7 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
                                readOnly("species:{ion}:velocity", Regions::Interior),
                                readWrite("species:{ion}:{sources}"),
                                readWrite("species:{ion}:momentum_source"),
+                               readIfSet("species:{neutral}:density", Regions::Interior),
                                readWrite("species:{neutral}:{sources}"),
                            }) {
   auto& options = alloptions[name];
@@ -88,10 +90,36 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
                         .doc("Secondary electron emission of the targets, relative to "
                              "graphite at normal incidence")
                         .withDefault<BoutReal>(0.0);
-  exb_fraction = options["exb_fraction"]
-                     .doc("Fraction of the ExB flow through the shadow that is stopped by "
-                          "the targets. Needs exb_drift")
-                     .withDefault<BoutReal>(0.0);
+  two_point = options["two_point"]
+                  .doc("Calculate the plasma at the targets from the balances along the "
+                       "field, instead of using the values of the cell?")
+                  .withDefault<bool>(false);
+  const BoutReal ionisation_cost =
+      options["ionisation_cost"]
+          .doc("Heat per ionisation in front of the targets [eV]. For two_point")
+          .withDefault<BoutReal>(30.0);
+  if (two_point) {
+    if (conduction_limit) {
+      throw BoutException("target_shadow: two_point includes the conduction. Set "
+                          "conduction_limit = false");
+    }
+    const BoutReal Nnorm = units["inv_meters_cubed"];
+    const BoutReal Omega_ci = 1. / units["seconds"].as<BoutReal>();
+    line_inv_length = max(inv_length, true);
+    line.conducted = conducted;
+    // Spitzer, as in current_balance: sigma_0 = 1.96 e^2 3.44e11 / (14 m_e) at 1 eV
+    line.resistance = 14. * SI::Me / (1.96 * SQ(SI::qe) * 3.44e11) * SI::qe / 6. * Nnorm
+                      * Omega_ci * SQ(rho_s0) / std::pow(Tnorm, 2.5);
+    line.ionisation = Omega_ci / Nnorm;
+    line.ionisation_cost = ionisation_cost / Tnorm;
+    line.temperature_eV = Tnorm;
+    line.secondary_yield = secondary_yield;
+  }
+  exb_fraction =
+      options["exb_fraction"]
+          .doc("Fraction of the ExB flow through the shadow that is stopped by "
+               "the targets. Needs exb_drift")
+          .withDefault<BoutReal>(0.0);
   const std::string exb_name = options["exb_drift"]
                                    .doc("Name of the binormal_exb_drift component")
                                    .withDefault<std::string>("");
@@ -129,6 +157,18 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
     phi = GET_NOBOUNDARY(Field3D, state["fields"]["phi"]);
   }
 
+  Field3D Nn;
+  if (two_point) {
+    line.Mi = Mi;
+    line.Me = Me;
+    Nn = IS_SET_NOBOUNDARY(neutrals["density"])
+             ? GET_NOBOUNDARY(Field3D, neutrals["density"])
+             : zeroFrom(N);
+    target_temperature = zeroFrom(N);
+    target_phi = zeroFrom(N);
+    target_convected = zeroFrom(N);
+  }
+
   if (exb_fraction > 0.0) {
     exb.update(state);
   }
@@ -147,40 +187,54 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
     const BoutReal n = std::max(N[i], 0.0);
     const BoutReal te = floor(Te[i], 1e-5);
     const BoutReal ti = floor(Ti[i], 1e-5);
-    ion_loss[i] = n * sqrt((te + ti) / Mi) * inv_length[i];
-    electron_loss[i] = ion_loss[i];
-    // Secondary electrons per incident one: graphite, fit to the average over a Maxwellian
-    const BoutReal delta =
-        secondary_yield > 0.0
-            ? std::min(0.8, secondary_yield * 0.875
-                                * (1. - exp(-pow(te * temperature_eV / 46.4, 1.035))))
-            : 0.0;
-    if (has_phi) {
-      // The wall is at phi = 0. Below that the electron loss is saturated
-      electron_loss[i] =
-          n * sqrt(te / (TWOPI * Me)) * exp(-std::max(phi[i], 0.0) / te) * inv_length[i]
-          * (1. - delta);
-    }
-    ion_energy[i] = gamma_i * ti * ion_loss[i];
-    // Only electrons that overcome the sheath potential are lost: 2 Te + e phi each. Secondary
-    // electrons bring e phi back
-    const BoutReal incident = 1. / (1. - delta);
-    const BoutReal electron_heat =
-        has_phi ? 2.0 * te * incident + std::max(phi[i], 0.0)
-                : (gamma_e + 2.0 * (incident - 1.) - log(incident)) * te;
-    electron_energy[i] = electron_heat * electron_loss[i];
-    if (conduction_limit) {
-      const BoutReal most = conducted * te * te * te * sqrt(te) * SQ(inv_length[i]);
-      const BoutReal ion_flow = limit_particles ? 0.0 : 2.5 * ti * ion_loss[i];
-      const BoutReal electron_flow = limit_particles ? 0.0 : 2.5 * te * electron_loss[i];
-      const BoutReal ion_heat = ion_energy[i] - ion_flow;
-      const BoutReal heat = electron_energy[i] - electron_flow;
-      const BoutReal factor = most / (most + std::max(ion_heat + heat, 0.0));
-      ion_energy[i] = ion_flow + factor * ion_heat;
-      electron_energy[i] = electron_flow + factor * heat;
-      if (limit_particles) {
-        ion_loss[i] *= factor;
-        electron_loss[i] *= factor;
+    if (two_point) {
+      // Where 1/L is smaller than its maximum, at the smoothed edge of the shadow, only a
+      // part of the lines goes to a target. Those lines have the same length
+      const BoutReal part = inv_length[i] / line_inv_length;
+      if (part < 1e-8) {
+        continue;
+      }
+      const auto ends = FieldLineTargets::solve(
+          line, n, te, ti, Nn[i], has_phi ? &phi[i] : nullptr, line_inv_length);
+      ion_loss[i] = part * ends.ion_loss;
+      electron_loss[i] = part * ends.electron_loss;
+      ion_energy[i] = part * ends.ion_energy;
+      electron_energy[i] = part * ends.electron_energy;
+      target_temperature[i] = ends.temperature;
+      target_phi[i] = ends.phi_target;
+      target_convected[i] = ends.convected;
+    } else {
+      ion_loss[i] = n * sqrt((te + ti) / Mi) * inv_length[i];
+      electron_loss[i] = ion_loss[i];
+      const BoutReal delta =
+          FieldLineTargets::secondaryElectrons(te * temperature_eV, secondary_yield);
+      if (has_phi) {
+        // The wall is at phi = 0. Below that the electron loss is saturated
+        electron_loss[i] = n * sqrt(te / (TWOPI * Me)) * exp(-std::max(phi[i], 0.0) / te)
+                           * inv_length[i] * (1. - delta);
+      }
+      ion_energy[i] = gamma_i * ti * ion_loss[i];
+      // Only electrons that overcome the sheath potential are lost: 2 Te + e phi each. Secondary
+      // electrons bring e phi back
+      const BoutReal incident = 1. / (1. - delta);
+      const BoutReal electron_heat =
+          has_phi ? 2.0 * te * incident + std::max(phi[i], 0.0)
+                  : (gamma_e + 2.0 * (incident - 1.) - log(incident)) * te;
+      electron_energy[i] = electron_heat * electron_loss[i];
+      if (conduction_limit) {
+        const BoutReal most = conducted * te * te * te * sqrt(te) * SQ(inv_length[i]);
+        const BoutReal ion_flow = limit_particles ? 0.0 : 2.5 * ti * ion_loss[i];
+        const BoutReal electron_flow =
+            limit_particles ? 0.0 : 2.5 * te * electron_loss[i];
+        const BoutReal ion_heat = ion_energy[i] - ion_flow;
+        const BoutReal heat = electron_energy[i] - electron_flow;
+        const BoutReal factor = most / (most + std::max(ion_heat + heat, 0.0));
+        ion_energy[i] = ion_flow + factor * ion_heat;
+        electron_energy[i] = electron_flow + factor * heat;
+        if (limit_particles) {
+          ion_loss[i] *= factor;
+          electron_loss[i] *= factor;
+        }
       }
     }
     if (exb_fraction > 0.0) {
@@ -230,4 +284,25 @@ void TargetShadow::outputVars(Options& state) {
                   {"conversion", SI::qe * Tnorm * Nnorm * Omega_ci},
                   {"long_name", "Energy lost to the targets"},
                   {"source", "target_shadow"}});
+  if (two_point) {
+    set_with_attrs(state["shadow_target_Te"], target_temperature,
+                   {{"time_dimension", "t"},
+                    {"units", "eV"},
+                    {"conversion", Tnorm},
+                    {"long_name", "Electron temperature at the targets"},
+                    {"source", "target_shadow"}});
+    set_with_attrs(state["shadow_target_phi"], target_phi,
+                   {{"time_dimension", "t"},
+                    {"units", "V"},
+                    {"conversion", Tnorm},
+                    {"long_name", "Potential at the edge of the sheath"},
+                    {"source", "target_shadow"}});
+    set_with_attrs(
+        state["shadow_target_convected"], target_convected,
+        {{"time_dimension", "t"},
+         {"units", ""},
+         {"conversion", 1.0},
+         {"long_name", "Ions at the targets that were not ionised in front of them"},
+         {"source", "target_shadow"}});
+  }
 }

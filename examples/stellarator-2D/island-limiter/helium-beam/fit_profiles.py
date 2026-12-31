@@ -10,6 +10,7 @@ Example, about an hour on two cores:
         -- --gas 0.02 --carbon-ntau 2e15
 
 --vary: n [1e19 m^-3] and T [eV] at the separatrix, and any option of make_case.py in LIMITS below.
+--probes (high density): fit the reciprocating probes of probes.py too.
 --from: a directory with a restart file from a similar case, with the drift unless --no-drift.
 Everything after -- goes to make_case.py as it is.
 
@@ -26,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from netCDF4 import Dataset
 
+import probes
 from measured import MEASURED, R_BEAM, inside
 from model import on_beam
 
@@ -48,6 +50,7 @@ p.add_argument("--hermes", required=True)
 p.add_argument("--from", dest="origin", required=True)
 p.add_argument("--vary", nargs="+", required=True)
 p.add_argument("--no-drift", action="store_true")
+p.add_argument("--probes", action="store_true")
 p.add_argument("--iterations", type=int, default=8)
 p.add_argument("--jobs", type=int, default=2)
 p.add_argument("--limit", type=float, default=700, help="longest time for one run [s]")
@@ -68,9 +71,26 @@ low, high, x0 = np.log(low), np.log(high), np.log(list(start.values()))
 def misfit(q, model):
     """In units of the error bar on the side of the model, at least 4% of the value"""
     v, down, up = MEASURED[o.density][q]
+    return weigh(model, v, down, up)
+
+
+def weigh(model, v, down, up):
     bar = np.where(model > v, up - v, v - down)
     m = 0.1 * (model - v) / np.fmax(np.nan_to_num(bar, nan=0.2 * v), 0.04 * v)
     return np.sign(m) * np.where(np.abs(m) < 0.3, np.abs(m), np.sqrt(np.fmax(0.6 * np.abs(m) - 0.09, 0)))
+
+
+def probe_misfit(run, grid):
+    """Both triple probes. Value: geometric mean of the two profiles; error bar: to each of them, at least 15%"""
+    r = []
+    for probe, R in probes.R.items():
+        got = probes.on_probe(run, grid, probe, mirror="reversed" not in fixed)
+        ok = (R >= got[0][0]) & (R <= got[0][-1])
+        for k in (0, 1):
+            a = np.array([p[probe][k][ok] for p in probes.PROBES.values()])
+            v = np.sqrt(a.prod(0))
+            r.append(weigh(np.interp(R[ok], got[0], got[k + 1]), v, np.minimum(a.min(0), v / 1.15), np.maximum(a.max(0), v * 1.15)))
+    return np.concatenate(r)
 
 
 def residual(name, x, previous):
@@ -106,12 +126,13 @@ def residual(name, x, previous):
     except Exception as error:
         print(name, "no result:", error, flush=True)
         return None
-    r = np.r_[misfit("Te", T), misfit("n", n), (x - x0) / width * 0.075 * np.sqrt(20 / len(x))]
+    extra = probe_misfit(d, f"{d}/grid.nc") if o.probes else []
+    r = np.r_[misfit("Te", T), misfit("n", n), extra, (x - x0) / width * 0.075 * np.sqrt(20 / len(x))]
     rms = [np.sqrt(np.mean(np.log(m / MEASURED[o.density][q][0]) ** 2)) for q, m in (("Te", T), ("n", n))]
     print(name, " ".join(f"{k} {v:.4g}" for k, v in value.items()), "| Te", np.interp(SHOW, R_BEAM, T).round(0), "n",
           np.interp(SHOW, R_BEAM, n).round(2), f"| rms {rms[0]:.3f} {rms[1]:.3f} | in the error bars",
           "%d of %d, %d of %d" % (*inside(o.density, "Te", T), *inside(o.density, "n", n)),
-          f"| cost {r @ r:.4f} | {time.time() - begin:.0f} s, last change {100 * change:.1f}%", note, flush=True)
+          *([f"| probes {np.dot(extra, extra):.3f}"] if o.probes else []), f"| cost {r @ r:.4f} | {time.time() - begin:.0f} s, last change {100 * change:.1f}%", note, flush=True)
     return r
 
 

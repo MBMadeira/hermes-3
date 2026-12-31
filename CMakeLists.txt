@@ -124,6 +124,7 @@ set(HERMES_SOURCES
     src/reaction_parser.cxx
     src/species_parser.cxx
     src/fieldline_geometry.cxx
+    src/field_line_targets.cxx
     src/transform.cxx
     src/vorticity.cxx
     include/adas_reaction.hxx
@@ -196,6 +197,7 @@ set(HERMES_SOURCES
     include/transform.hxx
     include/fixed_fraction_radiation.hxx
     include/simple_pump.hxx
+    include/field_line_targets.hxx
     include/fieldline_geometry.hxx)
 
 # Compile Hermes sources into a library, which can be used for unit tests
