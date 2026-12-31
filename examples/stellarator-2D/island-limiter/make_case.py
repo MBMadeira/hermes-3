@@ -4,9 +4,9 @@ outside the island taken from measurements instead of a heating source.
     python3 make_case.py low|standard|high [--density low|high] [--drift f] [--field forward|reversed]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
                          [--core n T] [--wall n T] [--target plate|radial|shadow|traced]
-                         [--limiter 0.35] [--tilt 0] [--shadow-length 60] [--hole 0.12]
+                         [--limiter 0.35] [--tilt 0] [--shadow-length 60] [--shadow-map table.txt] [--hole 0.12]
                          [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
-                         [--sigma-perp s] [--phi-viscosity nu] [--D-centre D0] [--chi-centre chi0]
+                         [--sigma-perp s] [--phi-viscosity nu] [--D-centre D0] [--chi-centre chi0] [--steepness 1]
                          [--nu nu] [--shadow-recycling R] [--gas n] [--carbon-centre f0] [--carbon-ntau n_e_tau]
                          [--conduction-limit heat|all] [--two-point] [--exb-fraction f] [--exb-from rho]
                          [--secondary-yield y] [--name directory-prefix]
@@ -25,9 +25,9 @@ Then prints the commands to run.
 reversed field (Killer et al., Nucl. Fusion 65 (2025) 056026). The other field gives the mirror image.
 --target: plate and radial are walls, shadow is a loss behind a line (see
 make_grid.py). --limiter: distance of the target or of that line from the O-point,
-over the island half width. traced (standard only): the shadow of the real targets on
-the flux surfaces of the island; use --shadow-length 40. --tilt: its tilt. --shadow-length: length of the field
-lines behind the line [m]. --conduction-limit heat: the heat that goes to the targets in the shadow beyond
+over the island half width. traced (standard only): the shadow of the real targets, with the
+length of the field lines in it, from the table --shadow-map (see make_grid.py). --tilt: tilt of the plate or line. --shadow-length: for
+shadow, length of the field lines behind the line [m]. --conduction-limit heat: the heat that goes to the targets in the shadow beyond
 the enthalpy of the particles is limited by conduction along the field; all: the particles too.
 --two-point: calculate the plasma at the targets from the balances along the field line, instead of using that of
 the cell for the sheath; replaces --conduction-limit. --exb-fraction: part of the ExB flow through the shadow that is stopped by targets; with --exb-from rho it
@@ -40,8 +40,8 @@ radial electric field near the O-point at zero and heats it with the current tha
 are reflected there.
 --nu: anomalous viscosity. Default: the same as D, also its profile. A viscosity much
 larger than D holds pressure differences along the field line near the O-point.
---D-centre, --chi-centre: values at the O-point. D and chi then rise linearly with the
-flux to --D and --chi at the separatrix. --hole: radius left out at the O-point, over that of the island.
+--D-centre, --chi-centre: values at the O-point. D and chi then rise with the
+flux, to the power --steepness, to --D and --chi at the separatrix. --hole: radius left out at the O-point, over that of the island.
 --gas: density [1e17 m^-3] of the 3 eV atoms outside the wall-facing half, which stream in. The
 recycled atoms leave the island after a few microseconds; this is the gas they build up in the
 vessel. Use it with --neutrals leave.
@@ -87,6 +87,7 @@ p.add_argument("--density", choices=SCAN)
 p.add_argument("--target", choices=("plate", "radial", "shadow", "traced"), default="plate")
 p.add_argument("--tilt", type=float, default=0.0)
 p.add_argument("--shadow-length", type=float, default=60.0)
+p.add_argument("--shadow-map")
 p.add_argument("--neutrals", choices=("keep", "leave"), default="keep")
 p.add_argument("--sigma-perp", type=float)
 p.add_argument("--phi-viscosity", type=float)
@@ -108,6 +109,7 @@ p.add_argument("--shadow-recycling", type=float)
 p.add_argument("--name")
 p.add_argument("--D-centre", type=float)
 p.add_argument("--chi-centre", type=float)
+p.add_argument("--steepness", type=float, default=1.0)
 p.add_argument("--core", type=float, nargs=2)
 p.add_argument("--wall", type=float, nargs=2)
 p.add_argument("--gas", type=float, default=0.0)
@@ -146,8 +148,8 @@ for case in ("recycling", "exb"):
                     *(["--limiter", str(o.limiter)] if o.limiter is not None else []), "--hole", str(o.hole),
                     *(["--D", str(D if o.D_centre is None else o.D_centre), str(D), "--chi",
                        str(o.chi if o.chi_centre is None else o.chi_centre), str(o.chi)] if profile else []),
-                    "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
-                    "--drift", str(o.drift * (-1 if o.field == "reversed" else 1) if case == "exb" else 1.0)], check=True)
+                    *(["--shadow-map", o.shadow_map] if o.shadow_map else []), "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
+                    "--steepness", str(o.steepness), "--drift", str(o.drift * (-1 if o.field == "reversed" else 1) if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
     # O-point goes from one end of the target to the other and is packed towards it,
     # except with the shadow, where it is uniform.
@@ -209,6 +211,8 @@ for case in ("recycling", "exb"):
     if case == "exb":  # The core-facing half is the last closed flux surface
         assert "sigma_perp = 3e-2 " in t
         t = t.replace("sigma_perp = 3e-2 ", f"outer_equipotential = mesh:side\nsigma_perp = {sigma} ", 1)
+    if case == "exb" and o.target == "traced":
+        t = t.replace("[current_balance]", "[current_balance]\nending_lines = shadow_part", 1)
     if closed:
         assert t.count("sheath_boundary_simple,") == 1
         t = t.replace("sheath_boundary_simple,", "target_shadow,")

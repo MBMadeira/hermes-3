@@ -105,7 +105,12 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
     }
     const BoutReal Nnorm = units["inv_meters_cubed"];
     const BoutReal Omega_ci = 1. / units["seconds"].as<BoutReal>();
-    line_inv_length = max(inv_length, true);
+    Field2D line_inv_length_2d;
+    if (mesh->get(line_inv_length_2d, "shadow_line_inv_length") == 0) {
+      line_inv_length = line_inv_length_2d * rho_s0;
+    } else {
+      line_inv_length = max(inv_length, true);
+    }
     line.conducted = conducted;
     // Spitzer, as in current_balance: sigma_0 = 1.96 e^2 3.44e11 / (14 m_e) at 1 eV
     line.resistance = 14. * SI::Me / (1.96 * SQ(SI::qe) * 3.44e11) * SI::qe / 6. * Nnorm
@@ -188,14 +193,13 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
     const BoutReal te = floor(Te[i], 1e-5);
     const BoutReal ti = floor(Ti[i], 1e-5);
     if (two_point) {
-      // Where 1/L is smaller than its maximum, at the smoothed edge of the shadow, only a
-      // part of the lines goes to a target. Those lines have the same length
-      const BoutReal part = inv_length[i] / line_inv_length;
+      // In a cell at the edge of the shadow only a part of the lines goes to a target
+      const BoutReal part = inv_length[i] / line_inv_length[i];
       if (part < 1e-8) {
         continue;
       }
       const auto ends = FieldLineTargets::solve(
-          line, n, te, ti, Nn[i], has_phi ? &phi[i] : nullptr, line_inv_length);
+          line, n, te, ti, Nn[i], has_phi ? &phi[i] : nullptr, line_inv_length[i]);
       ion_loss[i] = part * ends.ion_loss;
       electron_loss[i] = part * ends.electron_loss;
       ion_energy[i] = part * ends.ion_energy;

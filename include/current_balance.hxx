@@ -67,6 +67,10 @@ struct CurrentBalance : public NamedComponent<CurrentBalance> {
   ///   - outer_equipotential  1 where the outer radial boundary is an equipotential
   ///                    (a closed flux surface next to the domain) at a floating value, 0
   ///                    where phi has zero gradient. Can be a function of y. Default 0
+  ///   - ending_lines   Name of a variable in the grid: the part of the field lines in a cell
+  ///                    that end at targets on both sides before they reach the next cell, as in the
+  ///                    shadow of target_shadow. No current flows from one such cell to the
+  ///                    next: they are different lines. Default: none
   ///   - diagnose       Save the parallel current? Default false
   CurrentBalance(std::string name, Options& alloptions, Solver* solver);
 
@@ -86,6 +90,7 @@ private:
   BoutReal sigma_factor;       ///< sigma_par = sigma_factor * Te^(3/2), normalised
   BoutReal thermal_coef;       ///< 0.71 or 0
   BoutReal current_limit;      ///< Fraction of e n sqrt(Te/m_e), or 0
+  Field3D connected;           ///< Part of the field lines that go on to the next cell
   Field3D outer_equipotential; ///< 1 where the outer boundary is an equipotential
   bool diagnose;
 

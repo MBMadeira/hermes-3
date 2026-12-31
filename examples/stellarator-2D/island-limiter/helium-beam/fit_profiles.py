@@ -3,11 +3,11 @@
     python3 fit_profiles.py low|high --hermes path/to/hermes-3 --from run --vary name=start ...
                             [--no-drift] [--iterations 8] [--jobs 2] [--out fit] [-- fixed options]
 
-Example, about an hour on two cores:
+Example, about 10 minutes on two cores:
 
-    python3 fit_profiles.py low --hermes ../../../../build/hermes-3 --from standard-lowdens-exb \\
-        --vary n=0.24 T=120 D-centre=0.03 D=0.4 chi-centre=0.02 chi=0.6 shadow-length=80 carbon=0.03 drift=0.1 \\
-        -- --gas 0.02 --carbon-ntau 2e15
+    python3 fit_profiles.py low --hermes ../../../../build/hermes-3 --from standard-lowdens-recycling \\
+        --vary n=0.2 T=100 D-centre=0.02 D=0.8 chi-centre=0.02 chi=1.8 carbon=0.015 carbon-centre=0.12 --no-drift \\
+        -- --field reversed --two-point --secondary-yield 0.2 --gas 0.02 --carbon-ntau 2e15
 
 --vary: n [1e19 m^-3] and T [eV] at the separatrix, and any option of make_case.py in LIMITS below.
 --probes (high density): fit the reciprocating probes of probes.py too.
@@ -35,9 +35,9 @@ here = os.path.dirname(os.path.abspath(__file__))
 SHOW = [2.05, 3, 4, 4.8, 5.45, 6.1, 7, 7.65]
 # Smallest and largest value, width of the prior in the logarithm, and step for the slope
 LIMITS = {
-    "n": (0.05, 6, 0.2, 0.12), "T": (10, 200, 0.15, 0.12), "D-centre": (0.003, 3, 1.5, 0.4), "D": (0.02, 5, 1.5, 0.4),
-    "chi-centre": (0.002, 5, 1.5, 0.4), "chi": (0.02, 10, 1.5, 0.4), "shadow-length": (25, 400, 0.7, 0.4),
-    "carbon": (3e-4, 0.1, 1.0, 0.4),
+    "n": (0.05, 6, 0.2, 0.12), "T": (10, 200, 0.15, 0.12), "D-centre": (0.003, 3, 1.5, 0.4), "D": (0.02, 30, 1.5, 0.4),
+    "chi-centre": (0.002, 5, 1.5, 0.4), "chi": (0.02, 30, 1.5, 0.4), "shadow-length": (25, 400, 0.7, 0.4),
+    "carbon": (3e-4, 0.1, 1.0, 0.4), "steepness": (0.5, 6, 0.5, 0.3),
     "carbon-centre": (3e-4, 0.3, 1.0, 0.4), "gas": (1e-3, 3, 1.5, 0.4), "drift": (0.02, 1, 2.0, 0.4),
     "exb-fraction": (3e-3, 1, 1.5, 0.4), "secondary-yield": (0.05, 1, 1.0, 0.4), "shadow-recycling": (0.02, 0.98, 1.0, 0.2)}
 

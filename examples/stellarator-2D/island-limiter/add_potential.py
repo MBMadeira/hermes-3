@@ -29,6 +29,7 @@ J, g11, g_22, dx, dy = (g(k) for k in ("J", "g11", "g_22", "dx", "dy"))
 nopen = min(int(G["ixseps1"][...]) - 2, J.shape[0])  # First open row
 nopen = max(nopen, 0)
 shadow = g("shadow_inv_length") if "shadow_inv_length" in G.variables else 0 * J
+connected = 1 - (g("shadow_part") if "shadow_part" in G.variables else 0 * J)  # ending_lines of current_balance
 f = lambda k: np.asarray(D[k][2:-2, 2:-2, 0])
 n = f("Nd+")
 Te, Ti = f("Pe") / n * Tnorm, f("Pd+") / n * Tnorm  # [eV]
@@ -55,7 +56,7 @@ for iteration in range(100):
         Ta, Tb = Te[xs][:, a], Te[xs][:, b]
         T = 0.5 * (Ta + Tb)
         c = sig(T) / (0.5 * (dl[xs][:, a] + dl[xs][:, b])) * 0.5 * (
-            area[xs][:, a] + area[xs][:, b])
+            area[xs][:, a] + area[xs][:, b]) * np.maximum(connected[xs][:, a], connected[xs][:, b])
         I = c * (1.71 * (Tb - Ta) + T * np.log(n[xs][:, b] / n[xs][:, a])
                  - phi[xs][:, b] + phi[xs][:, a])
         R[xs][:, a] += I

@@ -20,9 +20,16 @@ _D = np.ctypeslib.ndpointer(dtype=float, flags="C")
 _I = np.ctypeslib.ndpointer(dtype=np.int32, flags="C")
 _lib.many.argtypes = [C.c_int, _D, _D, C.c_double, C.c_int, C.c_int, C.c_int, _D, _I]
 _lib.geomB.argtypes = [C.c_int, _D, _D, _D, _D]
+_lib.add_toroidal.argtypes = [C.c_double]
+_lib.to_wall.argtypes = [C.c_int, _D, _D, C.c_double, C.c_int, C.c_int, _I, _D, _D, _I]
 _coils = os.environ.get("W7X_COILS", "simsopt/configs/W7-X.dat")
 if _lib.make_field(_coils.encode()) != 0:
     raise SystemExit(f"Cannot read the coils from '{_coils}'. See the top of w7x.py")
+
+
+def add_toroidal(e):
+    """Add e times the toroidal field. A small e < 0 increases iota and moves the islands towards the core"""
+    _lib.add_toroidal(e)
 
 
 def trace(R, Z, phi0, n, direction=1, every=360):
@@ -34,6 +41,20 @@ def trace(R, Z, phi0, n, direction=1, every=360):
     count = np.zeros(len(R), np.int32)
     _lib.many(len(R), R, Z, phi0, n, direction, every, out, count)
     return out, count
+
+
+def to_wall(R, Z, phi, wall, direction=1, longest=1000):
+    """Follow field lines from the plane phi (a multiple of 0.5 degrees) to the wall (walls.Wall), at most
+    `longest` m. Returns length, degrees followed, R, Z and the position along the contour where they end, and the
+    number of the component, -1 for lines that do not end, -2 for lines that leave the grid"""
+    R, Z = (np.ascontiguousarray(np.atleast_1d(q), dtype=float) for q in (R, Z))
+    out, which = np.empty((len(R), 5)), np.empty(len(R), np.int32)
+    _lib.to_wall(len(R), R, Z, phi, int(longest / 0.045), direction, wall.first, wall.segments, out, which)
+    found = which >= 0
+    out[found, 4] += wall.piece[which[found]]
+    which[found] = wall.component[which[found]]
+    out[~found & (out[:, 0] > longest), 0] = longest
+    return out, which
 
 
 def _field(R, Z, phi):

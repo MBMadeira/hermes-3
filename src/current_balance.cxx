@@ -92,6 +92,20 @@ CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* so
           .doc("Outer radial boundary: 1 where it is an equipotential, at a value for "
                "which no net current flows through it; 0 where phi has zero gradient")
           .withDefault(Field3D(0.0));
+  const auto ending_name =
+      options["ending_lines"]
+          .doc("Grid variable with the part of the field lines in a cell that end on both "
+               "sides before the next cell, e.g. shadow_part. They carry no current from "
+               "cell to cell. Default: none")
+          .withDefault<std::string>("");
+  Field2D ending = 0.0;
+  if (!ending_name.empty()) {
+    if (mesh->get(ending, ending_name) != 0) {
+      throw BoutException("current_balance: '{}' is not in the grid", ending_name);
+    }
+    mesh->communicate(ending);
+  }
+  connected = 1.0 - ending;
   diagnose = options["diagnose"].doc("Save the current?").withDefault<bool>(false);
 
   solver->add(phi, "phi");
@@ -163,6 +177,10 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
   const auto& g_22 = coord->g_22();
   const auto& dy = coord->dy();
 
+  // Part of the field lines that go from a cell to the next one
+  auto joined = [&](int x, int y) {
+    return std::max(connected(x, y, 0), connected(x, y + 1, 0));
+  };
   // Ohm's law at cell faces between cells y and y + 1
   auto current = [&](int x, int y) {
     const BoutReal dl = 0.5 * (dy(x, y, 0) + dy(x, y + 1, 0)) * 0.5
@@ -178,9 +196,9 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
     const BoutReal spitzer = sigma_factor * t * sqrt(t) * drive / dl;
     if (current_limit > 0.0) {
       const BoutReal jmax = current_limit * 0.5 * (n0 + n1) * sqrt(t / Me);
-      return spitzer / sqrt(1. + SQ(spitzer / jmax));
+      return joined(x, y) * spitzer / sqrt(1. + SQ(spitzer / jmax));
     }
-    return spitzer;
+    return joined(x, y) * spitzer;
   };
 
   j_ylow = zeroFrom(phi);
@@ -204,11 +222,13 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
                       : upper_target ? j_ylow(x, y, 0)
                                      : 0.5 * (j_ylow(x, y, 0) + j_yhigh(x, y, 0));
       const BoutReal t = floor(Te(x, y, 0), 1e-5);
-      heating(x, y, 0) = SQ(jpar(x, y, 0)) / (sigma_factor * t * sqrt(t));
+      // In the lines that carry the current
+      const BoutReal j =
+          jpar(x, y, 0) / std::max(0.5 * (joined(x, y - 1) + joined(x, y)), 1e-3);
+      heating(x, y, 0) = jpar(x, y, 0) * j / (sigma_factor * t * sqrt(t));
       if (current_limit > 0.0) {
         // Friction force that goes with the limited current: j = s / sqrt(1 + (s/jm)^2)
-        const BoutReal ratio =
-            jpar(x, y, 0) / (current_limit * floor(Ne(x, y, 0), 1e-5) * sqrt(t / Me));
+        const BoutReal ratio = j / (current_limit * floor(Ne(x, y, 0), 1e-5) * sqrt(t / Me));
         heating(x, y, 0) /= sqrt(std::max(1. - SQ(ratio), 0.01));
       }
     }

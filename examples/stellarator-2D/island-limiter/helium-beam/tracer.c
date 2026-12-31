@@ -96,6 +96,15 @@ int make_field(const char* coils) {
   free(l);
   return 0;
 }
+/* Add the field of a current on the axis of the machine, e times the toroidal field at R = 5.95 m in the
+   plane 0. With e < 0 iota increases by about the same fraction */
+void add_toroidal(double e) {
+  const int ir = 110, iz = 84; /* R = 5.95, Z = 0 */
+  double RB = e * 5.95 * B[3L * (ir + NR * iz) + 1];
+  for (long i = 0; i < (long)NR * NZ * NP; i++) {
+    B[3 * i + 1] += RB / (4.3 + 0.015 * (i % NR));
+  }
+}
 static inline void lag(double t, double* w) {
   w[0] = -t * (t - 1) * (t - 2) / 6;
   w[1] = (t + 1) * (t - 1) * (t - 2) / 2;
@@ -240,6 +249,70 @@ void geomB(int N, double* R, double* Z, double* pdeg, double* out) {
         q[s] = .5 * log(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
       }
       o[3 + a] = (q[1] - q[0]) / (a == 1 ? 2 * hp * M_PI / 180 * R[i] : 2 * h);
+    }
+  }
+}
+/* Follow N lines from the plane p0 (whole or half degrees) to the first wall, at most n half degrees.
+   The wall is given between the planes 0, 0.5, 1 ... 72 degrees: the segments first[k] to
+   first[k + 1] - 1 run from the plane k to k + 1, each with the ends A and B in the first and
+   in the second plane, w = R_A, Z_A, R_B, Z_B, R_A, Z_A, R_B, Z_B.
+   out: length, degrees followed, R, Z, position between A and B; which: segment, -1 if none
+   was met, -2 outside the field grid */
+void to_wall(int N, double* R, double* Z, double p0, int n, int dir, int* first, double* w,
+             double* out, int* which) {
+#pragma omp parallel for schedule(dynamic)
+  for (int i = 0; i < N; i++) {
+    double y[3] = {R[i], Z[i], 0}, h = dir * M_PI / 360;
+    int k0 = (int)lround(2 * p0);
+    double* o = out + 5L * i;
+    which[i] = -1;
+    for (int q = 0; q < n && which[i] == -1; q++) {
+      double p = p0 + .5 * dir * q, k[4][3], u[3], old[3] = {y[0], y[1], y[2]};
+      static const double c[4] = {0, .5, .5, 1};
+      int bad = 0;
+      for (int s = 0; s < 4 && !bad; s++) {
+        for (int a = 0; a < 3; a++) {
+          u[a] = y[a] + (s ? c[s] * h * k[s - 1][a] : 0);
+        }
+        bad = rhs(u, p + .5 * dir * c[s], k[s]);
+      }
+      if (bad) {
+        which[i] = -2;
+        break;
+      }
+      for (int a = 0; a < 3; a++) {
+        y[a] += h * (k[0][a] + 2 * k[1][a] + 2 * k[2][a] + k[3][a]) / 6;
+      }
+      int j = ((k0 + dir * q - (dir < 0)) % 144 + 144) % 144;
+      double best = 2;
+      for (int g = first[j]; g < first[j + 1]; g++) {
+        const double *e0 = w + 8L * g + (dir < 0 ? 4 : 0), *e1 = w + 8L * g + (dir < 0 ? 0 : 4);
+        double s0 = (e0[2] - e0[0]) * (old[1] - e0[1]) - (e0[3] - e0[1]) * (old[0] - e0[0]),
+               s1 = (e1[2] - e1[0]) * (y[1] - e1[1]) - (e1[3] - e1[1]) * (y[0] - e1[0]);
+        if (s0 * s1 >= 0) {
+          continue;
+        }
+        double t = s0 / (s0 - s1), e[4], P = old[0] + t * (y[0] - old[0]),
+               Q = old[1] + t * (y[1] - old[1]);
+        for (int a = 0; a < 4; a++) {
+          e[a] = e0[a] + t * (e1[a] - e0[a]);
+        }
+        double x = e[2] - e[0], z = e[3] - e[1],
+               f = ((P - e[0]) * x + (Q - e[1]) * z) / (x * x + z * z);
+        if (f >= 0 && f <= 1 && t < best) {
+          best = t;
+          which[i] = g;
+          o[0] = fabs(old[2] + t * (y[2] - old[2]));
+          o[1] = .5 * (q + t);
+          o[2] = P;
+          o[3] = Q;
+          o[4] = f;
+        }
+      }
+    }
+    if (which[i] < 0) {
+      o[0] = fabs(y[2]);
+      o[1] = o[2] = o[3] = o[4] = NAN;
     }
   }
 }

@@ -3,7 +3,7 @@
     python3 make_grid.py nx ny out.nc [--config model|low|standard|high]
                          [--drift f] [--no-sources] [--limiter rho]
                          [--target plate|radial|shadow|traced] [--tilt t]
-                         [--shadow-length 40] [--D D0 D1] [--chi c0 c1]
+                         [--shadow-length 40] [--shadow-map table.txt] [--D D0 D1] [--chi c0 c1] [--steepness 1]
 
 nx, ny: cells without guards. x = island helical flux H [T m^2], y = angle about
 the O-point, z = angle along the O-point line. Surfaces inside radius rho
@@ -18,11 +18,13 @@ two ends of the field lines are then not symmetric. rho may be negative (plate
 between the O-point and the core). --target shadow: no wall. All surfaces are
 closed, and behind the line rho + t v there is a loss with the rate of field lines
 of --shadow-length [m] (component target_shadow). That stands for the real targets,
-separate modules that shadow each other. --target traced (standard): the same with the
-shadow of Fig. 1 of [3], in the plane of the helium beam, put on flux surfaces traced in
-the vacuum field. The length there is about 40 m. The island is then 4.0 cm wide (half
-width, average over the toroidal angle for diffusion) with circuits as long as traced.
---D, --chi: values at the O-point and at the separatrix, linear in the flux [m^2/s]. --target radial (default for model): a thin plate from rho
+separate modules that shadow each other. --target traced (standard): the shadow of the real
+targets and the length of the field lines in it, from field line tracing, averaged along the island
+(--shadow-map, by default helium-beam/shadow_mean.txt, made by target_view.py there). The
+island is then 4.0 cm wide (half width, average over the toroidal angle for diffusion) with
+circuits as long as traced.
+--D, --chi: values at the O-point and at the separatrix [m^2/s]. They rise with the flux to the power
+--steepness in between. --target radial (default for model): a thin plate from rho
 outwards at angle 0, with a target face on each side.
 
 The grid covers 12-97% of the island radius: the small hole at the O-point replaces
@@ -43,8 +45,9 @@ curvature vector, and the zShift and ShiftAngle needed for 3D (nz > 1) runs.
 The angle is not orthogonal to the flux surfaces. The g12 metric term is
 neglected (g12 = 0), because the anomalous diffusion operator does not have it.
 """
-import argparse
+import argparse, os
 import numpy as np, netCDF4 as nc
+from scipy.interpolate import RegularGridInterpolator
 from scipy.special import ellipk, ellipkinc
 # m: islands around the poloidal circumference. W2: half width. Th: largest pitch,
 # chosen so that the circuit average at 73% radius is that of field line tracing in
@@ -57,16 +60,12 @@ from scipy.special import ellipk, ellipkinc
 # [1] DPG/EPS 2026 poster 2.065, https://plan.events.mpg.de/event/187/contributions/2682/
 # [2] Hammond et al. PPCF 61 (2019) 125001  [3] Flom et al. arXiv:2312.01240
 CONFIGS={'model':dict(m=5,W2=0.05,Th=1.0e-3,rl=0.6,rs=0.5), 'low':dict(m=6,W2=0.045,Th=None,mean=1.04e-3,rl=0.35,rs=0.65),
-         'standard':dict(m=5,W2=0.037,Th=None,mean=2.4e-3,rl=0.35,rs=0.65), 'traced':dict(m=5,W2=0.0402,Th=None,mean=2.4e-3,rl=0.35,rs=0.65,circuit=392.), 'high':dict(m=4,W2=0.025,Th=None,mean=4.6e-3,rl=0.35,rs=0.65)}
+         'standard':dict(m=5,W2=0.037,Th=None,mean=2.4e-3,rl=0.35,rs=0.65), 'traced':dict(m=5,W2=0.0402,Th=None,mean=2.4e-3,rl=0.35,rs=0.65,circuit=398.), 'high':dict(m=4,W2=0.025,Th=None,mean=4.6e-3,rl=0.35,rs=0.65)}
 p=argparse.ArgumentParser(); p.add_argument('nx',type=int); p.add_argument('ny',type=int); p.add_argument('out')
 p.add_argument('--config',default='model',choices=('model','low','standard','high')); p.add_argument('--drift',type=float,default=1.0)
 p.add_argument('--no-sources',action='store_true'); p.add_argument('--limiter',type=float)
-p.add_argument('--target',choices=('plate','radial','shadow','traced')); p.add_argument('--D',type=float,nargs=2); p.add_argument('--chi',type=float,nargs=2); p.add_argument('--nu',type=float,nargs=2); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--tilt',type=float,default=0.); p.add_argument('--hole',type=float,default=0.12)
+p.add_argument('--target',choices=('plate','radial','shadow','traced')); p.add_argument('--D',type=float,nargs=2); p.add_argument('--chi',type=float,nargs=2); p.add_argument('--nu',type=float,nargs=2); p.add_argument('--steepness',type=float,default=1.); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--shadow-map',default=os.path.join(os.path.dirname(os.path.abspath(__file__)),'helium-beam','shadow_mean.txt')); p.add_argument('--tilt',type=float,default=0.); p.add_argument('--hole',type=float,default=0.12)
 o=p.parse_args(); nx,ny,out,drift=o.nx,o.ny,o.out,o.drift
-# Standard: where field lines are in the shadow of the targets, from surface to surface:
-# radius, and the two ends as fractions of the circuit from the core side. From the shadow
-# in Fig. 1 of [3] on flux surfaces traced in the vacuum field, in the plane of the helium beam
-SHADOW=np.array([(0.225,0.53,0.53),(0.248,0.473,0.579),(0.298,0.448,0.620),(0.347,0.437,0.634),(0.395,0.413,0.638),(0.442,0.387,0.640),(0.487,0.373,0.639),(0.532,0.367,0.637),(0.575,0.361,0.639),(0.619,0.346,0.637),(0.663,0.356,0.636),(0.707,0.354,0.635),(0.751,0.362,0.632),(0.797,0.372,0.628),(0.831,0.378,0.626),(0.847,0.380,0.621),(0.865,0.386,0.618),(0.897,0.389,0.618),(0.917,0.400,0.612)])
 c=CONFIGS['traced' if o.target=='traced' else o.config]; m,W2=c['m'],c['W2']; pos=o.limiter if o.limiter is not None else c['rl']; tilt=o.tilt
 target=o.target or ('radial' if o.config=='model' else 'plate')
 R0,rs,Bt=5.5,c['rs'],2.5
@@ -116,7 +115,10 @@ if c['Th'] is None:  # The pitch scales with Th: set the circuit average, or the
         Th=1e-3*(dl/(np.hypot(s*xm*um*Bt*rs, m*d*np.sin(np.pi*vm)/rs)/R0/Bt)).sum()/c['circuit']
     s,d=strength(Th); dH*=Th/1e-3; dx*=Th/1e-3
 V={k:np.zeros((NX,ny)) for k in "J g11 g22 g33 g12 g13 g23 g_11 g_22 g_33 g_12 g_13 g_23 Bxy hthe Bpxy Rxy Zxy".split()}
-dy=2*np.pi/ny; SH=np.zeros((NX,ny))
+dy=2*np.pi/ny; SH=np.zeros((NX,ny)); LI=np.zeros((NX,ny)); PA=np.zeros((NX,ny))
+if target=='traced':  # From helium-beam/target_view.py: the part of the lines that is in the shadow, and their 1/L
+    t_=np.loadtxt(o.shadow_map); nr_=len(np.unique(t_[:,0])); t_=t_.reshape(nr_,-1,5); t_=np.concatenate([t_,t_[:,:1]],1); t_[:,-1,1]=1
+    MAP=[RegularGridInterpolator((t_[:,0,0],t_[0,:,1]),t_[:,:,q]) for q in (2,3)]
 TH=np.array([angles(r) for r in rho])
 for i in range(NX):
     u,v=contour(rho[i],TH[i]); X=u*W2; Y=v*np.pi/m*rs
@@ -129,8 +131,7 @@ for i in range(NX):
     V['g33'][i]=B**2/(R0*Bpm)**2; V['g_33'][i]=R0**2; V['g23'][i]=-Bt/(h*Bpm*R0); V['g_23'][i]=Bt*h*R0/Bpm
     if target=='traced':
         k2=rho[i]**2; al=ellipkinc(np.unwrap(np.arctan2(np.sin(np.pi*vm/2),-um)),k2)/4/ellipk(k2)%1
-        a1,a2=(np.interp(rho[i],SHADOW[:,0],SHADOW[:,q]) for q in (1,2)); step=lambda q: .5*(1+np.tanh(q/0.01))
-        SH[i]=S((step(al-a1)*step(a2-al) if rho[i]>SHADOW[0,0] else 0*al)/o.shadow_length*dl/Bp)/S(dl/Bp)
+        at_=np.c_[np.full(len(al),np.clip(rho[i],t_[0,0,0],t_[-1,0,0])),al]; w_=dl/Bp; f_=MAP[0](at_); PA[i]=S(f_*w_)/S(w_); SH[i]=S(f_*MAP[1](at_)*w_)/S(w_); LI[i]=SH[i]/np.maximum(PA[i],1e-30)
     if target=='shadow':  # 1/L, averaged over the volume of each cell. The edge of the shadow is 0.06 wide
         step=lambda q: .5*(1+np.tanh(q/0.03))
         SH[i]=S(step(um-pos-tilt*vm)/o.shadow_length*dl/Bp)/S(dl/Bp)
@@ -148,9 +149,10 @@ shape/= (shape*vc)[2:-2].sum(); P,S=(0,0) if o.no_sources else (0.3e6,2e20)
 for k,q in {'Nd+_src':S,'Pd+_src':P/2*2/3,'Pe_src':P/2*2/3}.items(): D.createVariable(k,'f8',('x','y'))[:]=q*shape
 pump=np.zeros((NX,ny)); pump[-3]=1  # Last cells: neutrals can leave the island (recycling component, neutral_pump)
 if closed: D.createVariable('shadow_inv_length','f8',('x','y'))[:]=SH
-for k,q in (('D',o.D),('chi',o.chi),('nu',o.nu or o.D)):  # [m^2/s] at the O-point and at the separatrix, linear in the flux
+if target=='traced': D.createVariable('shadow_line_inv_length','f8',('x','y'))[:]=LI; D.createVariable('shadow_part','f8',('x','y'))[:]=PA
+for k,q in (('D',o.D),('chi',o.chi),('nu',o.nu or o.D)):  # [m^2/s] at the O-point and at the separatrix, with the flux to the power --steepness between
     if q:
-        for sp in ('d+','e') if k!='nu' else ('d+',): D.createVariable(k+'_'+sp,'f8',('x','y'))[:]=(q[0]+(q[1]-q[0])*rho**2)[:,None]
+        for sp in ('d+','e') if k!='nu' else ('d+',): D.createVariable(k+'_'+sp,'f8',('x','y'))[:]=(q[0]+(q[1]-q[0])*rho**(2*o.steepness))[:,None]
 D.createVariable('is_pump','f8',('x','y'))[:]=pump
 for k in ('bxcvx','bxcvy','bxcvz'): D.createVariable(k,'f8',('x','y'))[:]=0.
 nu=V['g_23']*drift/R0**2  # dz/dy along the field

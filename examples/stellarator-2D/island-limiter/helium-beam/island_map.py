@@ -17,12 +17,14 @@ TURNS = 260
 START = np.r_[np.linspace(0.005, 0.05, 16), np.linspace(0.052, 0.057, 6)]
 
 
-def island_map(O, iota, turn, phi, along, start=START, other=None):
+def island_map(O, iota, turn, phi, along, start=START, other=None, gap=1.0, origin=0.0):
     """O, iota, turn: from w7x.o_point in the plane phi [degrees]. along: unit vector (R, Z) from the
     core to the O-point. start: distances from the O-point at which surfaces are traced, towards the core [m].
     Returns the function (R, Z) -> (u, v), and for each surface m = rho^2, phases, points (R, Z).
     other: another plane, a whole number of degrees further along the field. The coordinates there are
-    those in the plane phi, carried along the field lines"""
+    those in the plane phi, carried along the field lines.
+    gap: skip surfaces on which the line leaves a larger part of the circuit empty, as on smaller islands.
+    origin: phase of the points at `start`"""
     first, degrees = np.c_[O[0] - start * along[0], O[1] - start * along[1]], 0
     if other is not None:
         degrees = int(round(other - phi))
@@ -45,8 +47,10 @@ def island_map(O, iota, turn, phi, along, start=START, other=None):
         i = (w * np.diff(angle)).sum() / w.sum() / 2 / np.pi  # > 0: counter-clockwise
         circuit = line[-1, 2] / TURNS / abs(i)
         m = brentq(lambda m: 2 / np.pi * ellipk(m) - circuit * iota / turn, 0, 0.9999)
-        phase = np.mod(i * (np.arange(len(P)) + degrees / 360), 1)  # Fraction of the circuit
+        phase = np.mod(origin + i * (np.arange(len(P)) + degrees / 360), 1)  # Fraction of the circuit
         k = np.argsort(phase)
+        if np.diff(phase[k]).max() > gap:
+            continue
         f = np.linspace(0, 1, 801)
         X = np.array([np.interp(f, phase[k], P[k, q], period=1) for q in (0, 1)]).T
         sn, cn, _, _ = ellipj(4 * ellipk(m) * f, m)

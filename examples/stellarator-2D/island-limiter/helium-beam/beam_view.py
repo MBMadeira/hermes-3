@@ -1,57 +1,56 @@
 """What the helium beam of W7-X sees, in the coordinates of the island model.
 
-    W7X_COILS=... python3 beam_view.py
+    W7X_COILS=... W7X_WALLS=... python3 beam_view.py
 
-Traces the island of the standard configuration in the plane of the helium beam (toroidal
-angle 12 degrees), puts the target, the edge of its shadow and the beam of Fig. 1 of Flom
-et al., arXiv:2312.01240, on the flux surfaces, and
-  - prints the SHADOW table of ../make_grid.py: for each surface, where field lines enter
-    and leave the shadow, as fractions of the circuit from the core side
-  - writes beam_view.txt, used by fit_profiles.py: r - r_sep [cm] along the beam and the
-    position (u, v) in the island model.
-The figure was digitised by eye (about 2 mm). It is moved by a few mm so that its O-point
-is on the traced one.
+Traces the island of the standard configuration in the plane of the helium beam (toroidal angle 12 degrees) and writes
+beam_view.txt, used by model.py: r - r_sep [cm] along the beam and the position (u, v) in the island model. Prints
+where on the beam the shadow and the target start.
+
+BEAM: the line of sight through the O-point in Fig. 1 of Flom et al., arXiv:2312.01240 (read by eye, about 2 mm). The
+target of walls.py is within 1.5 mm of the one in that figure. The islands of the ideal coils are 7 mm further out than
+in the figure, and 9 mm further out than those that the reciprocating probes saw (probe_view.py). IOTA corrects that
+(w7x.add_toroidal): then the O-point is where the figure has it.
 See island_map.py for the coordinates.
 """
 import numpy as np
 
 from island_map import island_map
-from w7x import o_point
+from w7x import add_toroidal, o_point, to_wall
 
 PHI = 12.0
-O_FIGURE = np.array([5.3296, 0.971])
-TARGET = np.array([[5.0, 0.9422], [5.7, 1.0706]])  # Front face
-SHADOW_EDGE = np.array(
-    [[5.215, .9815], [5.265, .9820], [5.30, .9835], [5.317, .9835], [5.335, .983], [5.369, .9835],
-     [5.387, .9802], [5.404, .9765], [5.422, .9712], [5.439, .9667], [5.457, .9615], [5.474, .955],
-     [5.491, .947], [5.509, .943], [5.526, .9345], [5.544, .929], [5.561, .9217], [5.579, .914], [5.596, .904]])
-BEAM = np.array([[5.3236, 0.9935], [5.3386, 0.909]])  # The one through the O-point
+IOTA = -0.004
+BEAM = np.array([[5.3236, 0.9935], [5.3386, 0.909]])
+ALONG = (BEAM[0] - BEAM[1]) / np.hypot(*(BEAM[0] - BEAM[1]))  # Away from the core
+# Phase of the direction from the O-point against ALONG. The zero is defined by the plane in which the island is up-down
+# symmetric, at 288 degrees: there it is the direction of the core
+ORIGIN = -0.0263
 O_AT = 5.45  # r - r_sep of the O-point in Fig. 3 of Flom et al. [cm]
+SEPARATRIX = 0.0607  # From the O-point to the last surface in the island, towards the core [m]
+
+
+def island(iota=IOTA):
+    """O-point, turns around it per toroidal turn, length of a toroidal turn, in the plane of the beam"""
+    if iota:
+        add_toroidal(iota)
+    return o_point(5.333, 0.979, PHI)
+
 
 if __name__ == "__main__":
-    O, iota, turn = o_point(5.333, 0.979, PHI)
-    shift = O - O_FIGURE
-    target, edge, beam = TARGET + shift, SHADOW_EDGE + shift, BEAM + shift
+    from walls import Wall
+
+    O, iota, turn = island()
     print(f"O-point R = {O[0]:.4f}, Z = {O[1]:.4f} m, circuit {turn / iota:.0f} m")
+    to_model, _ = island_map(O, iota, turn, PHI, ALONG, origin=ORIGIN)
+    centre = BEAM[1] + ALONG * ((O - BEAM[1]) @ ALONG)
 
-    along = (beam[0] - beam[1]) / np.hypot(*(beam[0] - beam[1]))  # Away from the core
-    to_model, surfaces = island_map(O, iota, turn, PHI, along)
-    table = []
-    for m, f, X in surfaces:
-        line_z = np.where(X[:, 0] < edge[0, 0], np.interp(X[:, 0], *target.T), np.interp(X[:, 0], *edge.T))
-        inside = (X[:, 1] > line_z) & (abs(f - 0.5) < 0.25)
-        if inside.any():
-            table.append((np.sqrt(m), f[inside][0], f[inside][-1]))
-    print("SHADOW:", ", ".join("(%.3f, %.3f, %.3f)" % q for q in table))
+    def points(r):
+        return centre + np.outer((r - O_AT) * SEPARATRIX / O_AT, ALONG)
 
-    separatrix = 0.0595  # Last surface in the island, from the O-point towards the core [m]
-    centre = beam[1] + along * ((O - beam[1]) @ along)
     r = np.arange(0.5, 8.35, 0.05)
-    P = centre + np.outer((r - O_AT) * separatrix / O_AT, along)
-    uv = to_model(P)
+    uv = to_model(points(r))
     ok = np.isfinite(uv[:, 0])
     np.savetxt("beam_view.txt", np.c_[r, uv][ok], fmt="%.4f", header="r - r_sep [cm], u, v on the helium beam through the O-point")
-    r = np.arange(O_AT, 11, 0.01)
-    P = centre + np.outer((r - O_AT) * separatrix / O_AT, along)
-    for name, c in (("shadow", edge), ("target", target)):
-        print(f"{name} from r - r_sep = {r[np.argmax(P[:, 1] > np.interp(P[:, 0], *c.T))]:.2f} cm")
+    r = np.arange(O_AT, 9.5, 0.02)
+    lengths = [to_wall(*points(r).T, PHI, Wall(), d, 100)[0][:, 0] for d in (1, -1)]
+    print(f"shadow from r - r_sep = {r[np.argmax(sum(lengths) < 60)]:.2f} cm")
+    print(f"target from r - r_sep = {r[np.argmax(np.minimum(*lengths) < 0.1)]:.2f} cm")

@@ -62,8 +62,9 @@
 /// are taken as the averages over a field line between two targets; the temperature, density
 /// and flow at its ends follow from the balance of heat, pressure and particles, and the
 /// potential from Ohm's law along the line: see field_line_targets.hxx. The losses are then
-/// those at the targets, and conduction_limit is not used. L is one over the largest
-/// shadow_inv_length; where that is smaller, only a part of the lines goes to the targets.
+/// those at the targets, and conduction_limit is not used. One over the length of the lines that go to
+/// the targets is the grid variable shadow_line_inv_length if there is one, and otherwise the largest
+/// shadow_inv_length; where shadow_inv_length is smaller, only a part of the lines goes to the targets.
 /// Without a gradient along the line phi is 3.4 Te and not 2.8 Te, because it includes the
 /// drop in front of the sheath; with a cold target it is lower.
 ///
@@ -104,7 +105,7 @@ private:
   BoutReal temperature_eV;  ///< Tnorm, for the yield
   BoutReal secondary_yield; ///< Multiplies the secondary electron yield of graphite
   bool two_point;           ///< Solve for the plasma at the targets?
-  BoutReal line_inv_length; ///< Largest 1 / L. For two_point
+  Field3D line_inv_length;  ///< 1 / L of the lines that go to the targets. For two_point
   FieldLineTargets::Parameters line{}; ///< For two_point
   BoutReal exb_fraction;   ///< Fraction of the drift that is stopped by targets
   Field3D exb_weight;      ///< Its dependence on position, from the grid
