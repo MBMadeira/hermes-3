@@ -6,6 +6,7 @@
 
 #include <string>
 
+#include "binormal_exb_drift.hxx"
 #include "component.hxx"
 
 /// Loss of plasma to targets that cover only part of the ignored direction
@@ -25,6 +26,29 @@
 ///     loss is n sqrt(Te / 2 pi m_e) exp(-phi / Te) / L with an energy 2 Te + phi
 ///     each, and the difference to the ion loss is added to fields:DivJextra, which
 ///     current_balance includes
+/// Plasma that drifts across the field also runs into the targets. With the ExB velocity
+/// written as a velocity along the field, w = v_E / Theta (see binormal_exb_drift), a fraction
+/// `exb_fraction` of it is stopped by them:
+///
+///     S = - exb_fraction n |w| / L
+///
+/// for ions and electrons alike, with the energy 3/2 T each. 1 would be a target that covers the
+/// whole ignored direction. For a target module in every field period the fraction is of the
+/// order of the length of the module over that of the period.
+///
+/// Heat reaches the targets by conduction, which cannot carry the losses above if the plasma is
+/// cold and dense (high recycling). With `conduction_limit = true` all losses along the field
+/// are multiplied by
+///
+///     F = P_c / (P + P_c),      P_c = 8/7 kappa_0 Te^(7/2) / L^2
+///
+/// where P is the energy loss without the limit, and P_c the most that conduction with the Spitzer
+/// conductivity kappa_0 Te^(5/2) carries over L / 2 to each end. The particles are included because
+/// in that regime the plasma that is lost at the target is ionised in front of it, and the
+/// plasma further away hardly moves. With `limit_particles = false` it does move: only the heat
+/// beyond the enthalpy 5/2 T of the particles is limited. For L = 40 m: F = 0.9 at
+/// 1e18 m^-3 and 45 eV, 0.06 at 2e19 m^-3 and 17 eV.
+///
 ///   - Neutrals: a fraction `recycle_multiplier` comes back in the same place
 ///
 /// Must come after the species and after the component that sets the potential.
@@ -36,6 +60,11 @@ struct TargetShadow : public NamedComponent<TargetShadow> {
   ///   - recycle_multiplier   Default 0.95
   ///   - recycle_energy       [eV]. Default 3
   ///   - gamma_i, gamma_e     Sheath heat transmission. Default 3.5, 4.8
+  ///   - conduction_limit     Default false
+  ///   - limit_particles      Include the particles in the limit? Default true
+  ///   - kappa_0              Heat conductivity at 1 eV [W m^-1 eV^-7/2]. Default 2000
+  ///   - exb_drift            Name of the binormal_exb_drift component. Default none
+  ///   - exb_fraction         Default 0
   ///   - diagnose             Save the losses? Default false
   TargetShadow(std::string name, Options& alloptions, Solver*);
 
@@ -48,6 +77,11 @@ private:
   Field3D inv_length; ///< 1 / L, normalised
   BoutReal recycle_multiplier, recycle_energy;
   BoutReal gamma_i, gamma_e;
+  bool conduction_limit;   ///< Limit the losses by heat conduction to the targets?
+  bool limit_particles;    ///< Limit the particle losses too?
+  BoutReal conducted;      ///< P_c = conducted Te^(7/2) / L^2, normalised
+  BoutReal exb_fraction;   ///< Fraction of the drift that is stopped by targets
+  BinormalExBSettings exb; ///< The drift, if exb_fraction > 0
   bool diagnose;
 
   Field3D ion_loss, electron_loss; ///< Particle losses

@@ -2,12 +2,21 @@
 #ifndef FIXED_FRACTION_RADIATION_H
 #define FIXED_FRACTION_RADIATION_H
 
+#include <algorithm>
+#include <cmath>
+#include <string>
 #include <string_view>
+#include <type_traits>
+#include <vector>
 
 #include "component.hxx"
 #include "hermes_utils.hxx"
 #include "integrate.hxx"
+#include <bout/boutexception.hxx>
 #include <bout/constants.hxx>
+#include <bout/field2d.hxx>
+#include <bout/field3d.hxx>
+#include <bout/utils.hxx>
 
 using bout::globals::mesh;
 
@@ -317,6 +326,51 @@ struct Tungsten_adas {
 };
 } // namespace
 
+/// Cooling curve from a table in the input, e.g. for an impurity that is lost before it reaches
+/// ionisation equilibrium
+///
+///     [fixed_fraction_table]
+///     fraction = 0.03
+///     temperature_range = 1, 1000                 # [eV]
+///     log10_rate = -32.5, -31.4, -31.0, -31.1     # [W m^3], equally spaced in log(T)
+///
+/// Linear interpolation of the logarithms; constant outside the range.
+struct Table_curve {
+  void configure(Options& options) {
+    auto numbers = [&](const std::string& key, const std::string& doc) {
+      std::vector<BoutReal> result;
+      for (const auto& item : strsplit(options[key].doc(doc).as<std::string>(), ',')) {
+        result.push_back(stringToReal(item));
+      }
+      return result;
+    };
+    const auto range = numbers("temperature_range", "First and last temperature [eV]");
+    log_rate = numbers("log10_rate", "log10 of the cooling rate [W m^3], equally spaced "
+                                     "in the logarithm of the temperature");
+    if (range.size() != 2 or !(range[0] > 0.0) or !(range[1] > range[0])
+        or log_rate.size() < 2) {
+      throw BoutException("fixed_fraction_table: invalid temperature_range or log10_rate");
+    }
+    log_first = std::log(range[0]);
+    inv_step = (log_rate.size() - 1) / (std::log(range[1]) - log_first);
+  }
+
+  BoutReal curve(BoutReal Te) {
+    const int last = static_cast<int>(log_rate.size()) - 1;
+    const BoutReal position =
+        std::clamp((std::log(std::max(Te, 1e-10)) - log_first) * inv_step, 0.0,
+                   static_cast<BoutReal>(last));
+    const int i = std::min(static_cast<int>(position), last - 1);
+    return std::pow(10., log_rate[i] + (position - i) * (log_rate[i + 1] - log_rate[i]));
+  }
+
+  static constexpr std::string_view type = "table";
+
+private:
+  std::vector<BoutReal> log_rate;
+  BoutReal log_first{0.0}, inv_step{1.0};
+};
+
 /// Set ion densities from electron densities
 ///
 template <typename CoolingCurve>
@@ -344,6 +398,24 @@ struct FixedFractionRadiation : public Component {
     radiation_multiplier = options["R_multiplier"]
                                .doc("Scale the radiation rate by this factor")
                                .withDefault<BoutReal>(1.0);
+
+    if constexpr (std::is_same_v<CoolingCurve, Table_curve>) {
+      cooling.configure(options);
+    }
+
+    const std::string profile_name =
+        options["profile"]
+            .doc("Name of a variable in the grid that multiplies the fraction, e.g. to "
+                 "concentrate the impurity somewhere. Default: none")
+            .withDefault<std::string>("");
+    if (!profile_name.empty()) {
+      Field2D profile_2d;
+      if (mesh->get(profile_2d, profile_name) != 0) {
+        throw BoutException("{}: '{}' is not in the grid", name, profile_name);
+      }
+      profile = profile_2d;
+      has_profile = true;
+    }
 
     // Get the units
     auto& units = alloptions["units"];
@@ -376,6 +448,8 @@ private:
 
   CoolingCurve cooling; ///< The cooling curve L(T) -> Wm^3
   BoutReal fraction;    ///< Fixed fraction
+  Field3D profile;      ///< Multiplies the fraction
+  bool has_profile{false};
 
   bool diagnose;                 ///< Output radiation diagnostic?
   bool no_core_radiation;        ///< Set radiation to zero in core?
@@ -417,6 +491,10 @@ private:
                  / (SI::qe * Tnorm * FreqNorm);
         },
         Ne.getRegion("RGN_NOBNDRY"))(Ne, Te);
+
+    if (has_profile) {
+      radiation *= profile;
+    }
 
     // Disable radiation in core to emulate coronal conditions in the core
     // This is a trick D. Moulton uses in SOLPS to avoid runaway fronts with fixed fraction
@@ -464,6 +542,8 @@ RegisterComponent<FixedFractionRadiation<Krypton_adas>>
     registercomponentfixedfractionkrypton;
 
 RegisterComponent<FixedFractionRadiation<Xenon_adas>> registercomponentfixedfractionxenon;
+
+RegisterComponent<FixedFractionRadiation<Table_curve>> registercomponentfixedfractiontable;
 
 RegisterComponent<FixedFractionRadiation<Tungsten_adas>>
     registercomponentfixedfractiontungsten;

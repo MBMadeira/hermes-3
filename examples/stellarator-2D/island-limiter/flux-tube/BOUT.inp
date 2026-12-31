@@ -2,15 +2,16 @@
 # the separatrix, one toroidal turn long: drift-reduced Braginskii equations, electromagnetic
 # with flutter, with electron inertia. No neutrals and no targets.
 # Density and temperature are fixed at both ends, from the helium beam at high density.
-#   python3 flux_tube.py 48 36 tube.nc
-#   hermes-3 -d . nout=0 && python3 seed.py . tube.nc 0.01 && hermes-3 -d . restart
-nout = 200
-timestep = 60          # 0.25 microseconds
-MZ = 32
+# On a cluster: job.sh. By hand, in a directory with this file and the grid:
+#   hermes-3 -d . mesh:file=w7x_128x36.nc MZ=96 nout=0 && python3 seed.py . w7x_128x36.nc 0.01
+#   hermes-3 -d . mesh:file=w7x_128x36.nc MZ=96 restart
+nout = 1000
+timestep = 100        # 0.4 microseconds
+MZ = 96
 zperiod = 1
 
 [mesh]
-file = tube.nc
+file = w7x_128x36.nc
 extrapolate_y = false
 
 [mesh:paralleltransform]
@@ -20,8 +21,8 @@ type = shifted
 type = cvode
 mxstep = 1000000
 cvode_max_order = 5
-rtol = 1e-2   # 1e-4 gives the same in the first microsecond and is 5 times slower
-atol = 1e-4
+rtol = 1e-3
+atol = 1e-5
 
 [hermes]
 components = (e, d+, electromagnetic, sound_speed, vorticity, diamagnetic_drift,
@@ -47,7 +48,7 @@ phi_dissipation = false   # Limits the timestep to 1e-9 s
 vort_dissipation = false
 phi_boundary_relax = true
 damp_core_vorticity = true   # Otherwise phi runs away next to the O-point
-viscosity = 0.1   # [m^2/s]
+viscosity = 0.02   # [m^2/s]. 0.1 damps structures of 5 mm at 2e5 1/s, faster than they are expected to grow
 phi_boundary_timescale = 1e-6
 
 [diamagnetic_drift]

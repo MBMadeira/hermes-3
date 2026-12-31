@@ -30,6 +30,7 @@ CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* so
                                readIfSet("species:{ions}:density", Regions::Interior),
                                readIfSet("species:{ions}:velocity", Regions::Interior),
                                readIfSet("species:{ions}:charge"),
+                               readIfSet("species:{ions}:AA"),
                                readWrite("species:e:velocity"),
                                readWrite("species:e:momentum"),
                                readWrite("species:e:energy_source"),
@@ -62,6 +63,12 @@ CurrentBalance::CurrentBalance(std::string name, Options& alloptions, Solver* so
                    .doc("Anomalous perpendicular conductivity [S/m]")
                    .withDefault(Field3D(1e-5))
                / sigma_norm;
+
+  viscosity = options["viscosity"]
+                  .doc("Ion viscosity in the perpendicular current [m^2/s]")
+                  .withDefault(Field3D(0.0))
+              / (SQ(rho_s0) * Omega_ci);
+  viscous = max(viscosity, true) > 0.0;
 
   const BoutReal coulomb_log = options["coulomb_log"]
                                    .doc("Coulomb logarithm in the parallel conductivity")
@@ -289,7 +296,28 @@ void CurrentBalance::finally(const Options& state) {
 
   // C dphi/dt = -Div(j_par b - sigma_perp Grad_perp(phi)). At a target phi rises
   // until the electron current into the sheath balances the ion current
-  ddt(phi) = (FV::Div_a_Grad_perp(sigma_perp, phi) - divj) / capacitance;
+  ddt(phi) = FV::Div_a_Grad_perp(sigma_perp, phi) - divj;
+
+  if (viscous) {
+    // Vorticity: Div(n m / B^2 Grad_perp(phi)), without its flux through the boundaries
+    Field3D inertia = zeroFrom(phi);
+    for (const auto& kv : allspecies.getChildren()) {
+      const Options& species = kv.second;
+      if (identifySpeciesType(kv.first) == SpeciesType::ion and species.isSet("density")) {
+        inertia += get<BoutReal>(species["AA"])
+                   * floor(getNoBoundary<Field3D>(species["density"]), 0.0);
+      }
+    }
+    const auto& B = coord->Bxy();
+    BOUT_FOR(i, inertia.getRegion("RGN_NOBNDRY")) { inertia[i] /= SQ(B[i]); }
+    mesh->communicate(inertia);
+    inertia.applyBoundary("neumann");
+    Field3D vorticity = FV::Div_a_Grad_perp(inertia, phi);
+    mesh->communicate(vorticity);
+    vorticity.applyBoundary("neumann");
+    ddt(phi) -= FV::Div_a_Grad_perp(viscosity, vorticity);
+  }
+  ddt(phi) /= capacitance;
 }
 
 void CurrentBalance::outputVars(Options& state) {

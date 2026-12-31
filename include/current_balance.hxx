@@ -17,6 +17,14 @@
 /// with divergence-free current,
 ///
 ///     C dphi/dt = - Div( b j_par ) + Div( sigma_perp Grad_perp(phi) )
+///                 - Div( nu Grad_perp(omega) ),   omega = Div( n m / B^2 Grad_perp(phi) )
+///
+/// The last term is the current due to the viscosity nu of the ions, as in the vorticity
+/// equation. It damps structures of the size of a cell and leaves larger ones alone. A
+/// sigma_perp that is large enough to do that also ties the potential of the closed
+/// surfaces to that of their neighbours, and heats the plasma with the current it drives.
+/// For n = 1e18 m^-3, 2.5 T, nu = 0.5 m^2/s and a scale of 5 mm the viscosity amounts to a
+/// sigma_perp of 1e-5 S/m.
 ///
 /// The capacitance C sets how fast the potential responds; it does not affect
 /// the steady state. Compared with the vorticity equation (relax_potential,
@@ -51,6 +59,7 @@ struct CurrentBalance : public NamedComponent<CurrentBalance> {
   /// Options
   ///   - capacitance    C [F/m^3]. Default 1e-3 (about n m_i / (B L)^2)
   ///   - sigma_perp     Anomalous perpendicular conductivity [S/m]. Default 1e-5
+  ///   - viscosity      Ion viscosity [m^2/s]. Default 0
   ///   - coulomb_log    Coulomb logarithm in sigma_par. Default 14
   ///   - thermal_force  Include the 0.71 Grad_par(Te) term? Default true
   ///   - current_limit  Limit |j_par| to this fraction of e n sqrt(Te/m_e), where the
@@ -72,6 +81,8 @@ private:
 
   BoutReal capacitance;        ///< Normalised C
   Field3D sigma_perp;          ///< Normalised perpendicular conductivity
+  Field3D viscosity;           ///< Normalised ion viscosity
+  bool viscous;                ///< Is viscosity > 0 somewhere?
   BoutReal sigma_factor;       ///< sigma_par = sigma_factor * Te^(3/2), normalised
   BoutReal thermal_coef;       ///< 0.71 or 0
   BoutReal current_limit;      ///< Fraction of e n sqrt(Te/m_e), or 0

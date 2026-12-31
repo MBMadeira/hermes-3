@@ -36,13 +36,22 @@ def trace(R, Z, phi0, n, direction=1, every=360):
     return out, count
 
 
-def field(R, Z, phi):
-    """Unit vector along B, gradient of ln B (components R, phi, Z), and B"""
+def _field(R, Z, phi):
     R, Z = (np.ascontiguousarray(q, dtype=float) for q in (R, Z))
     g = np.empty(7 * len(R))
     _lib.geomB(len(R), R, Z, np.full(len(R), float(phi)), g)
-    g = g.reshape(-1, 7)
-    return g[:, :3], g[:, 3:6], g[:, 6]
+    return g.reshape(-1, 7)
+
+
+# The currents in the coil file are relative. 2.5 T on the axis in the bean-shaped plane, as for ECRH
+B_AXIS, AXIS = 2.5, (5.95, 0.0)
+_scale = B_AXIS / _field([AXIS[0]], [AXIS[1]], 0.0)[0, 6]
+
+
+def field(R, Z, phi):
+    """Unit vector along B, gradient of ln B (components R, phi, Z), and B [T]"""
+    g = _field(R, Z, phi)
+    return g[:, :3], g[:, 3:6], g[:, 6] * _scale
 
 
 def o_point(R, Z, phi, iterations=12):

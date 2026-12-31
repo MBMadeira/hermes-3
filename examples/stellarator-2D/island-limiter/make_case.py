@@ -4,10 +4,11 @@ outside the island taken from measurements instead of a heating source.
     python3 make_case.py low|standard|high [--density low|high] [--drift f]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
                          [--core n T] [--wall n T] [--target plate|radial|shadow|traced]
-                         [--limiter 0.35] [--tilt 0] [--shadow-length 60]
+                         [--limiter 0.35] [--tilt 0] [--shadow-length 60] [--hole 0.12]
                          [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
-                         [--sigma-perp s] [--D-centre D0] [--chi-centre chi0]
-                         [--nu nu] [--shadow-recycling R] [--name directory-prefix]
+                         [--sigma-perp s] [--phi-viscosity nu] [--D-centre D0] [--chi-centre chi0]
+                         [--nu nu] [--shadow-recycling R] [--gas n] [--carbon-centre f0] [--carbon-ntau n_e_tau]
+                         [--conduction-limit heat|all] [--exb-fraction f] [--name directory-prefix]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
@@ -23,15 +24,27 @@ Then prints the commands to run.
 make_grid.py). --limiter: distance of the target or of that line from the O-point,
 over the island half width. traced (standard only): the shadow of the real targets on
 the flux surfaces of the island; use --shadow-length 40. --tilt: its tilt. --shadow-length: length of the field
-lines behind the line [m].
+lines behind the line [m]. --conduction-limit heat: the heat that goes to the targets in the shadow beyond
+the enthalpy of the particles is limited by conduction along the field; all: the particles too.
+--exb-fraction: part of the ExB flow through the shadow that is stopped by targets. See target_shadow.hxx.
+--sigma-perp [S/m], --phi-viscosity [m^2/s]: perpendicular current in the potential, see current_balance.hxx.
+Default with shadow and traced: 1e-5 and 0.3. A sigma of 0.03, the default for the plates, holds the
+radial electric field near the O-point at zero and heats it with the current that it drives.
 --neutrals leave: neutrals that reach the outer boundary leave the island. keep: they
 are reflected there.
 --nu: anomalous viscosity. Default: the same as D, also its profile. A viscosity much
 larger than D holds pressure differences along the field line near the O-point.
 --D-centre, --chi-centre: values at the O-point. D and chi then rise linearly with the
-flux to --D and --chi at the separatrix.
+flux to --D and --chi at the separatrix. --hole: radius left out at the O-point, over that of the island.
+--gas: density [1e17 m^-3] of the 3 eV atoms outside the wall-facing half, which stream in. The
+recycled atoms leave the island after a few microseconds; this is the gas they build up in the
+vessel. Use it with --neutrals leave.
 --recycling: fraction of the target flux that comes back as neutrals ionised inside
-the island. --carbon: fixed carbon fraction for radiation, on all surfaces.
+the island. --carbon: fixed carbon fraction for radiation, on all surfaces. The cooling rate is close
+to the one in ionisation equilibrium, or with --carbon-ntau n_e tau [s/m^3] that of carbon which
+stays for a time tau only (carbon_rate.py): 10 times more at low density. --carbon-centre: fraction at the
+O-point, where impurities collect because the flow stagnates there. It falls to the value of --carbon as
+exp(-(rho / 0.35)^2).
 """
 import argparse, os, re, subprocess, sys
 
@@ -55,6 +68,9 @@ VALUES = {
 # was measured on the short wall side, between the plate and the X-points: zero gradient.
 SCAN = {"low": ((0.24, 110), None), "high": ((5.0, 36), None)}
 
+CARBON_WIDTH = 0.35  # Of the peak of the carbon at the O-point, over the island radius
+GAS_ENERGY = 3.0  # [eV]: atoms from the dissociation of molecules
+
 p = argparse.ArgumentParser()
 p.add_argument("config", choices=VALUES)
 p.add_argument("--drift", type=float, default=1.0)
@@ -66,9 +82,15 @@ p.add_argument("--tilt", type=float, default=0.0)
 p.add_argument("--shadow-length", type=float, default=60.0)
 p.add_argument("--neutrals", choices=("keep", "leave"), default="keep")
 p.add_argument("--sigma-perp", type=float)
+p.add_argument("--phi-viscosity", type=float)
+p.add_argument("--exb-fraction", type=float, default=0.0)
+p.add_argument("--conduction-limit", choices=("heat", "all"))
 p.add_argument("--limiter", type=float)
+p.add_argument("--hole", type=float, default=0.12)
 p.add_argument("--recycling", type=float, default=0.95)
 p.add_argument("--carbon", type=float, default=0.0)
+p.add_argument("--carbon-centre", type=float)
+p.add_argument("--carbon-ntau", type=float)
 p.add_argument("--D", type=float)
 p.add_argument("--chi", type=float, default=1.5)
 p.add_argument("--nu", type=float)
@@ -78,9 +100,12 @@ p.add_argument("--D-centre", type=float)
 p.add_argument("--chi-centre", type=float)
 p.add_argument("--core", type=float, nargs=2)
 p.add_argument("--wall", type=float, nargs=2)
+p.add_argument("--gas", type=float, default=0.0)
 o = p.parse_args()
 if o.density and o.config != "standard":
     p.error("--density is for standard")
+if o.carbon_centre is not None and not o.carbon:
+    p.error("--carbon-centre needs --carbon")
 closed = o.target in ("shadow", "traced")  # No wall
 if o.target == "traced" and o.config != "standard":
     p.error("--target traced is for standard")
@@ -88,9 +113,12 @@ profile = o.D_centre is not None or o.chi_centre is not None
 values = SCAN[o.density] if o.density else VALUES[o.config]
 D = o.D or (0.2 if o.density else 0.5)
 (nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
-# Anomalous perpendicular conductivity [S/m]: larger at high density, as for an ion
-# viscosity. With 3e-2 the high density case does not converge at the target
-sigma = o.sigma_perp or (0.15 if o.density == "high" else 0.03)
+# Anomalous perpendicular conductivity [S/m]. With a plate it has to be large, and larger at high
+# density: with 3e-2 that case does not converge at the target. In the shadow geometry the ion viscosity damps the cell-size structures, and sigma can
+# be of the order of what ion-neutral friction and viscosity give. With 0.03 S/m its current heats the
+# O-point region with several times the power that diffuses in, and holds E_r at zero on closed surfaces.
+sigma = o.sigma_perp or (1e-5 if closed else 0.15 if o.density == "high" else 0.03)
+phi_viscosity = o.phi_viscosity if o.phi_viscosity is not None else 0.3 if closed else 0.0
 name = o.name or o.config + (f"-{o.density}dens" if o.density else "")
 
 
@@ -105,7 +133,7 @@ for case in ("recycling", "exb"):
     os.makedirs(d, exist_ok=True)
     subprocess.run([sys.executable, f"{here}/make_grid.py", str(o.nx), str(o.ny), f"{d}/grid.nc",
                     "--config", o.config, "--no-sources", "--target", o.target,
-                    *(["--limiter", str(o.limiter)] if o.limiter is not None else []),
+                    *(["--limiter", str(o.limiter)] if o.limiter is not None else []), "--hole", str(o.hole),
                     *(["--D", str(D if o.D_centre is None else o.D_centre), str(D), "--chi",
                        str(o.chi if o.chi_centre is None else o.chi_centre), str(o.chi)] if profile else []),
                     "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
@@ -117,6 +145,23 @@ for case in ("recycling", "exb"):
         a, b = float(g["theta_target"][-1]), float(g["theta_end"][-1])
     yy = "y" if closed else "(y - 0.75*sin(y))"
     side = f"0.5 * (1 - tanh(cos({a:.4f} + {(b - a) / 2 / np.pi:.4f}*{yy}) / 0.2))"
+    if o.gas:  # Atoms that enter through the wall-facing half: 1/4 n v per area, in the outermost cells
+        with Dataset(f"{d}/grid.nc", "r+") as g:
+            G = {k: np.array(g[k][:]) for k in ("g11", "dx", "J")}
+            ny, x = G["J"].shape[1], G["J"].shape[0] - 3
+            yy_, energy = (np.arange(ny) + 0.5) * 2 * np.pi / ny, GAS_ENERGY * 1.602e-19
+            assert closed, "--gas needs --target shadow or traced"
+            facing = 0.5 * (1 + np.tanh(np.cos(a + (b - a) / 2 / np.pi * yy_) / 0.2))
+            v = np.sqrt(8 * energy / (np.pi * 2 * 1.6726e-27))
+            flux = np.zeros_like(G["J"])
+            flux[x] = 0.25 * o.gas * 1e17 * v * facing * np.sqrt(G["g11"][x]) / G["dx"][x]
+            for name_, value in (("Nd_src", flux), ("Pd_src", flux * 4 / 3 * energy)):
+                g.createVariable(name_, "f8", g["J"].dimensions)[:] = value
+    if o.carbon_centre is not None:
+        with Dataset(f"{d}/grid.nc", "r+") as g:
+            peak = np.exp(-((np.array(g["rho"][:]) / CARBON_WIDTH) ** 2))
+            relative = 1 + (o.carbon_centre / o.carbon - 1) * peak
+            g.createVariable("carbon_profile", "f8", g["J"].dimensions)[:] = np.repeat(relative[:, None], g["J"].shape[1], 1)
     t = open(f"{here}/{case}/BOUT.inp").read()
     t = "# Made by make_case.py\n" + t[t.index("nout"):]
     t = re.sub(r"(?m)^file = .*", f"file = {d}/grid.nc\nside = {side}   # 1: core side", t)
@@ -137,14 +182,29 @@ for case in ("recycling", "exb"):
         t = t.replace("recycling)\nnormalise", "recycling, fixed_fraction_carbon)\nnormalise")
         t += f"\n[fixed_fraction_carbon]\nfraction = {o.carbon}\nno_core_radiation = false\ndiagnose = true\n"
         assert "recycling, fixed_fraction_carbon)" in t
-    t = t.replace("sigma_perp = 3e-2", f"sigma_perp = {sigma}")
+        if o.carbon_centre is not None:
+            t += "profile = carbon_profile\n"
+        if o.carbon_ntau:
+            from carbon_rate import RANGE, cooling
+            t = t.replace("fixed_fraction_carbon", "fixed_fraction_table")
+            t += (f"temperature_range = {RANGE[0]:g}, {RANGE[1]:g}   # [eV]\n# Carbon with n tau = {o.carbon_ntau:g} s/m^3\n"
+                  "log10_rate = " + ", ".join("%.3f" % v for v in np.log10(cooling(o.carbon_ntau, nc * 1e19 / 2))) + "\n")
+    if case == "exb" and phi_viscosity:
+        t = t.replace("[current_balance] ", f"[current_balance]\nviscosity = {phi_viscosity}   # [m^2/s]\n# ", 1)
+        assert "\nviscosity = " in t
     if case == "exb":  # The core-facing half is the last closed flux surface
-        t = t.replace("sigma_perp = 3e-2", "outer_equipotential = mesh:side\nsigma_perp = 3e-2", 1)
+        assert "sigma_perp = 3e-2 " in t
+        t = t.replace("sigma_perp = 3e-2 ", f"outer_equipotential = mesh:side\nsigma_perp = {sigma} ", 1)
     if closed:
         assert t.count("sheath_boundary_simple,") == 1
         t = t.replace("sheath_boundary_simple,", "target_shadow,")
         t += ("\n[target_shadow]\nrecycle_multiplier = "
               f"{o.recycling if o.shadow_recycling is None else o.shadow_recycling}\ndiagnose = true\n")
+        if o.conduction_limit:
+            t = t.replace("[target_shadow]\n", "[target_shadow]\nconduction_limit = true\n"
+                          f"limit_particles = {str(o.conduction_limit == 'all').lower()}\n")
+        if case == "exb" and o.exb_fraction:
+            t = t.replace("[target_shadow]\n", f"[target_shadow]\nexb_drift = binormal_exb_drift\nexb_fraction = {o.exb_fraction}\n")
         if case == "exb":
             t = re.sub(r"(?m)^([ar]tol) = \S+.*", r"\1 = 1e-5", t)
     if o.neutrals == "leave":

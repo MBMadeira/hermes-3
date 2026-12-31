@@ -17,23 +17,32 @@ from a source next to it, or from a density and temperature set outside it.
 | `exb/` | The same with the ExB drift of a self-consistent potential |
 | `add_potential.py` | Prepares the restart file for `exb`: the potential that balances the currents |
 | `refine_restart.py` | Interpolates a restart file to a finer grid |
-| `helium-beam/` | Field line tracing (`w7x.py`), what the helium beam sees (`beam_view.py`), fit of the model to its profiles (`fit_profiles.py`) |
-| `flux-tube/` | First turbulence case: grid (`flux_tube.py`), input, perturbation (`seed.py`), analysis (`fluctuations.py`) |
+| `carbon_rate.py` | Cooling rate of carbon that is lost before it reaches ionisation equilibrium, for `make_case.py --carbon-ntau` |
+| `helium-beam/` | Field line tracing (`w7x.py`), what the helium beam sees (`beam_view.py`), its measured profiles with error bars (`measured.py`), fit of the model to them (`fit_profiles.py`), figure (`plot_profiles.py`) |
+| `flux-tube/` | Turbulence: grid (`flux_tube.py`, and `w7x_128x36.nc` made with it), input, perturbation (`seed.py`), job script (`job.sh`), analysis (`fluctuations.py`) |
 | `island_metric.py` | Test of metric components averaged along traced field lines, against exact values (not used by the grid) |
 
 ## Running
 
-Standard at low density, as in the comparison with the helium beam below:
+Standard at low density, the best fit to the helium beam (see below):
 
-    python3 make_case.py standard --density low --target traced --shadow-length 40 --neutrals leave --D-centre 0.02 --D 0.5 --chi-centre 0.03 --chi 0.75
+    python3 make_case.py standard --density low --target traced --neutrals leave --core 0.231 106 --D-centre 0.023 --D 0.285 --chi-centre 0.031 --chi 0.99 --shadow-length 84 --conduction-limit heat --carbon 0.02 --carbon-centre 0.063 --carbon-ntau 2e15 --gas 0.02 --drift 0.087
     hermes-3 -d standard-lowdens-recycling
-    python3 add_potential.py standard-lowdens-recycling/BOUT.restart.0.nc standard-lowdens-exb/grid.nc standard-lowdens-exb/BOUT.restart.0.nc 0.03
+    python3 add_potential.py standard-lowdens-recycling/BOUT.restart.0.nc standard-lowdens-exb/grid.nc standard-lowdens-exb/BOUT.restart.0.nc 1e-5
     hermes-3 -d standard-lowdens-exb restart
 
-At high density: `--density high`, and 0.15 instead of 0.03. `make_case.py low|standard|high` without `--density` sets up low iota,
-standard and high iota at intermediate density, with a plate as target. With the plate
-the low density case converges with the drift only at 30% of its strength
-(`--drift 0.3`); with `--target shadow` it converges at 100%.
+and at high density:
+
+    python3 make_case.py standard --density high --target traced --neutrals leave --core 4.4 31.5 --D-centre 0.065 --D 0.24 --chi-centre 0.12 --chi 0.467 --shadow-length 200 --conduction-limit heat --shadow-recycling 0.43 --carbon 0.0003 --carbon-centre 0.0085 --carbon-ntau 5e16 --drift 0.77
+    cp helium-beam/standard-highdens.restart.nc standard-highdens-exb/BOUT.restart.0.nc
+    hermes-3 -d standard-highdens-exb restart
+
+The high density case needs this start. From scratch, or from a case without carbon, the same input goes to a second
+solution, cold and dense: Te of 3-7 eV around the O-point.
+
+`make_case.py low|standard|high` without `--density` sets up low iota, standard and high iota at intermediate
+density, with a plate as target. With the plate the low density case converges with the drift only at 30% of
+its strength (`--drift 0.3`).
 
 Needs PETSc with MUMPS. An optimised BLAS (OpenBLAS) makes the matrix
 factorisation about 8 times faster than the reference one. Configure with
@@ -138,38 +147,65 @@ field gives the mirror image to rounding error, without the anomalous viscosity.
 
 ## Comparison with the helium beam in standard
 
-`helium-beam/fit_profiles.py`, on 32 x 64, steady: edge density and temperature, D at the
-O-point and at the separatrix (linear in the flux in between), chi = 1.5 D, viscosity = D. At
-high density also the recycling R in the shadow, 95% elsewhere. `--target traced
---shadow-length 40 --neutrals leave`. Te [eV] and n [1e18 m^-3] along the real beam at
-r - r_sep = 2, 3, 4, 4.8 cm (core side) | 6.1, 7, 7.65 cm (wall side); rms of
-ln(model/measured) in Te and n. Measured: Fig. 3 of [1], read by eye.
+Te [eV] and n [1e18 m^-3] along the real beam at r - r_sep = 2, 3, 4, 4.8 cm (core side) | 6.1, 7, 7.65 cm
+(wall side); rms of ln(model/measured) in Te and n; number of measured points for which the model is inside the
+error bars. Measured: Fig. 3 of [1], read by eye, programs 20230117.51-52 and 20230117.69-70. The error bars do not
+include the systematic error of the atomic data, more than 30% [1]. 32 x 64 cells. The best case of each density was run for 33 and 42 ms and is steady; the low density one comes out the
+same from the commands under Running (10 minutes on one slow core), and on 48 x 96 cells (Te to 2 eV, n to 6%). The others: 8-10 ms.
 
-| Low density | Edge n [m^-3], T [eV] | D [m^2/s] | Te | n | rms |
-|---|---|---|---|---|---|
-| Measured | | | 74, 56, 41, 31 \| 29, 44, 52 | 1.7, 1.5, 1.2, 1.1 \| 1.1, 0.9, 0.7 | |
-| No drift, D(r) | 2.4e18, 112 | 0.02 to 0.52 | 70, 54, 40, 36 \| 35, 35, 43 | 1.8, 1.5, 1.1, 1.0 \| 1.2, 0.9, 0.8 | 0.17, 0.07 |
-| No drift, D uniform | 2.9e18, 129 | 0.19 | 63, 48, 40, 38 \| 36, 35, 38 | 1.7, 1.4, 1.2, 1.2 \| 1.0, 0.9, 0.9 | 0.23, 0.08 |
-| Full drift, not fitted | 2.7e18, 112 | 0.02 to 0.5 | 76, 82, 94, 88 \| 71, 63, 64 | 2.1, 1.7, 1.3, 1.2 \| 1.2, 1.0, 0.8 | 0.72, 0.13 |
+| Low density (0.7e19 m^-3, 1 MW) | Te | n | rms | inside |
+|---|---|---|---|---|
+| Measured | 74, 56, 41, 31 \| 29, 44, 52 | 1.7, 1.5, 1.2, 1.1 \| 1.1, 0.9, 0.7 | | |
+| 9% of the drift | 74, 60, 42, 30 \| 30, 42, 53 | 1.7, 1.4, 1.2, 1.2 \| 1.0, 0.8, 0.8 | 0.07, 0.08 | 11 and 19 of 20 |
+| The same, full drift (8 ms) | 79, 62, 45, 33 \| 32, 43, 54 | 1.1, 0.9, 0.8, 0.9 \| 0.9, 0.8, 0.8 | 0.11, 0.35 | 8 and 2 of 20 |
+| Full drift, fitted | 72, 54, 36, 25 \| 24, 34, 44 | 1.3, 1.1, 1.0, 1.0 \| 1.1, 1.0, 1.1 | 0.17, 0.20 | 6 and 12 of 20 |
+| No drift, fitted | 73, 58, 40, 28 \| 25, 37, 48 | 1.6, 1.4, 1.2, 1.0 \| 1.1, 0.9, 0.8 | 0.11, 0.05 | 10 and 20 of 20 |
 
-| High density | Edge n, T | D, R | Te | n | rms |
-|---|---|---|---|---|---|
-| Measured | | | 29, 26, 21, 18 \| 17, 17, 18 | 49, 32, 22, 20 \| 17, 19, 19 | |
-| No drift, D(r) | 4.1e19, 32 | 0.02 to 0.44, 30% | 29, 27, 23, 21 \| 10, 8, 7 | 34, 29, 23, 21 \| 30, 26, 22 | 0.43, 0.28 |
-| Full drift, D(r) | 4.7e19, 35 | 0.2 to 0.44, 72% | 31, 29, 26, 23 \| 20, 13, 11 | 40, 35, 30, 26 \| 23, 17, 14 | 0.23, 0.25 |
+| High density (6e19 m^-3, 4 MW) | Te | n | rms | inside |
+|---|---|---|---|---|
+| Measured | 29, 26, 21, 18 \| 17, 17, 18 | 49, 32, 22, 20 \| 17, 19, 19 | | |
+| 77% of the drift | 29, 28, 25, 22 \| 18, 15, 15 | 37, 32, 26, 21 \| 19, 17, 17 | 0.14, 0.12 | 15 of 19 and 16 of 20 |
 
-- The parameters of the last row were fitted before the separatrix was made an equipotential.
-  Several runs of that fit are equally good, with D at the O-point between 0.02 and 0.2.
-- Low density without drift: a D that is lower at the O-point improves Te, but not much. The
-  measured minimum of 25 eV is not reached.
-- Low density with the full drift: the density agrees, Te is far too high, whatever the edge
-  temperature and D are. The ExB flow carries plasma from the separatrix to the O-point.
-- High density: the wall side is too cold without the drift; the drift brings it closer.
-- R at high density without drift is at the limit set in the fit.
-- The measured Te at low density is the same to 3% on both sides of the O-point at the same
-  flux surface, out to 40% of the radius.
-- `fixed_fraction_carbon` is switched off on closed surfaces by default. `make_case.py` sets
-  `no_core_radiation = false`.
+| Parameter | Low density | High density |
+|---|---|---|
+| Edge n [m^-3], T [eV] | 2.3e18, 106 | 4.4e19, 31.5 |
+| D, O-point to separatrix [m^2/s] | 0.023 to 0.29 | 0.065 to 0.24 |
+| chi, O-point to separatrix [m^2/s] | 0.031 to 0.99 | 0.12 to 0.47 |
+| Length in the shadow [m] | 84 | 200 |
+| Carbon, O-point and elsewhere; n tau [s/m^3] | 6.3%, 2%; 2e15 | 0.85%, 0.03%; 5e16 |
+| Recycling in the shadow | 0.95 (not fitted) | 0.43 |
+| Atoms outside [m^-3] | 2e15 (not fitted) | 0 |
+| Power to the targets, radiated (five islands) [MW] | 0.12, 0.02 | 0.08, 0.06 |
+
+What made the difference, in the order of importance:
+
+1. **The perpendicular conductivity in the potential.** With 0.03 S/m it drove parallel currents at 0.2 of the electron
+   thermal speed (the limit in the input), whose Joule heating put several times the power into the O-point region that diffuses in, and it
+   tied the potential of the closed surfaces to that of the edge. The flow then crossed the island instead of going
+   around it, and Te was flat at 60-90 eV at low density with the full drift. The viscosity of the ions and friction with neutrals
+   give 1e-5 S/m or less. With 1e-5 S/m and an ion viscosity in `current_balance` against cell-size structures, the potential follows
+   the sheath, E_r is 4 kV/m rms, the plasma rotates around the O-point and the dip in Te stays. A run that starts from the old flat profile also gets it.
+2. **Heat sinks near the O-point.** Without them Te there stays at 33-35 eV. Carbon that is lost after a few
+   milliseconds radiates 10 to 20 times more at 25-75 eV than in ionisation equilibrium (`carbon_rate.py`). A higher
+   carbon concentration at the O-point, where the flow stagnates, is an **assumption** here.
+3. **Less heat loss in the shadow** than for free streaming over 40 m: `--conduction-limit heat`, and a fitted length of 84 and 200 m. At
+   high density heat conduction to the target explains most of it.
+4. chi is not 1.5 D, but 1.3 to 3.5 D at low and 2 D at high density.
+
+What the comparison does not say:
+
+- The fits have 9-11 free numbers for 39 or 40 points, and the last steps of the two best cases were made by hand. Several combinations are nearly as good: they show what is possible.
+- The strength of the drift: no drift and 9% are equally good at low density. The full drift gives the right Te but makes the density the
+  same on both sides of the O-point, and measured it is half as large on the wall side as on the core side at 40% of the radius. 9% of the model's drift is
+  about 0.13 km/s. That is near the 0.1 km/s that Kriete et al. infer from flows and probes in low iota (abstract, APS DPP 2022),
+  and far below the few km/s from probes and gas puff imaging.
+- At high density the solution is close to a thermal instability of the carbon radiation. The same input has a cold solution too (see
+  Running), and 0.95% instead of 0.85% of carbon at the O-point with an edge 1 eV colder leads there. So this case is fragile.
+- **The power is far too low**: 0.14 MW in all islands against 1 and 4 MW of heating. With the measured profiles, more power needs a larger chi and
+  a stronger sink. Heat that goes directly along the separatrix to the targets (the outer 3% of the island is not in the grid) could be a part of it.
+- The profile between 4.8 and 6.1 cm is interpolated across the hole at the O-point.
+
+`helium-beam/fit_profiles.py` makes the fits, `helium-beam/plot_profiles.py` the figure.
 
 What was wrong before December 31, 2026, in all results with this model:
 
@@ -177,55 +213,62 @@ What was wrong before December 31, 2026, in all results with this model:
   a factor 2 and more along the field.
 - With the drift, plasma that crossed the small hole at the O-point came out with the density
   of the other side (`inner_axis` in `binormal_exb_drift`): a jump by a factor 3-4 there.
-- With the drift, phi had zero gradient all along the outer boundary, and the ExB flow through
-  the separatrix carried as much heat as diffusion (`outer_equipotential` in `current_balance`).
+- With the drift, phi had zero gradient all along the outer boundary (`outer_equipotential` in
+  `current_balance`). `make_case.py` of commit 786c7f1 still did not set this option.
+- With the drift, the perpendicular conductivity was far too large (above).
 
 Other targets, with the old viscosity and without drift: with a plate Te stays flat in the
 island at every position from -40% to 35% of the half width. With `--target shadow` it is
 hollow, more so the closer the line is to the O-point.
 
-A run takes 1-2 minutes without and 2-8 minutes with drift on one slow cloud core, starting
-from a similar case.
+A run takes about a minute without and 1-7 minutes with drift on one cloud core, starting from a similar case.
 
 ## Turbulence
 
-`flux-tube/` is a first case for turbulence with the drift-reduced Braginskii equations
-(electromagnetic, with flutter and electron inertia; no neutrals): a flux tube from near the
-O-point to the separatrix, on the core side, one toroidal turn long, with the metric, shear
-and curvature of traced field lines. **No saturated turbulence yet.**
+`flux-tube/`: drift-reduced Braginskii equations, electromagnetic with flutter and electron
+inertia, no neutrals, in a flux tube from near the O-point to the separatrix, on the core side, one
+toroidal turn long, with the metric, shear and curvature of traced field lines.
 
-- The curvature averaged along the field line is a few percent of the local one. A turbulence
-  model on the 2D island grid would have almost no curvature drive.
-- 48 x 36 x 32 cells (1 mm across the field), gradients of the high density case: nothing
-  grows in 11 microseconds with a viscosity of 0.1 m^2/s. 1 mm is about 4 ion sound radii, too
-  coarse for drift waves.
+**Test with a small island** (`flux_tube.py 48 36 small.nc --scale 0.2`: 1 cm instead of
+5 cm from the O-point to the separatrix, cells of 0.2-0.3 mm; 5-15 eV, viscosity 0.01 m^2/s, 3% perturbation; 55 000
+cells). The model does not break:
+
+- Growth at 2e5 1/s, then saturation after about 20 microseconds with density fluctuations of 7-9% rms (25% locally). The
+  ExB transport corresponds to 0.2-0.4 m^2/s. After 35 microseconds it flattens the profile and the fluctuations decay, to 3% at
+  63 microseconds: a first burst, not steady turbulence.
+- 1 and 2 processes give the same result to 1e-14; rtol 1e-3 instead of 1e-2 changes the density by
+  0.3% of the fluctuations in 1.5 microseconds and is not slower.
+- The radial (geodesic) curvature has to average to zero along the tube, weighted with J / B. Otherwise it drives a net
+  current, and the average potential rises without limit. `flux_tube.py` removes the average; the average
+  potential then stays below 3 V.
 - Without viscosity and `damp_core_vorticity`, phi runs away in the cells next to the O-point.
-- Growth of very small amplitudes, as at the start of a run for wavenumbers that were not
-  seeded, is noise of the solver: with rtol = 1e-2 those modes decay once they are made larger.
-- Cost: 1 microsecond per minute on one core with rtol = 1e-2. With 0.25 mm across the field
-  that gives about 30 core hours for 0.1 ms if the timestep does not change. It will be
-  shorter once there is turbulence: expect 100 or more (estimate).
 
-`current_balance` has no turbulence. On the 2D grid (one point along the O-line) `vorticity`
-can have it only with `split_n0 = true` and with fluctuations that do not vary along the O-line.
+**W7-X size, for a cluster**: `w7x_128x36.nc`, 128 x 36 x 96 cells of 0.3-0.4 mm (a bit more than the ion sound
+gyroradius at 25 eV), gradients of the high density case. Edit the marked lines in `job.sh` and submit it.
+Measured here: 1 microsecond takes 4 minutes on one slow core. 0.3 ms, about 50 growth times of the small island, are then 20 core
+hours at this timestep and perhaps 100 once there is turbulence (estimate): a few hours on one node. Only the first 3 microseconds have been
+run at this size. Look first at the growth of the seeded modes and at the average phi, which should not rise steadily.
+
+Turbulence runs made before December 31, 2026 are wrong: the currents in the coil file are relative, and the field in the grid was 15-20 T
+instead of 2.5 T (`w7x.py` now scales it). This does not affect traced field lines or the 2D model.
+A turbulence model on the 2D island grid would have almost no drive: the curvature averaged along the
+field line is a few percent of the local one. `current_balance` has no turbulence. `vorticity` can have
+it on the 2D grid only with `split_n0 = true` and with fluctuations that do not vary along the O-line.
 
 ## Known limitations
 
 - Next to the limiter tip and on the target from which the drift points away, w is
   several to tens of sound speeds. The plasma there is emptied, and this is what stops
   the low density case at full drift strength with the plate.
-- With the full drift Te is not hollow as measured at low density, but far too high.
 - With `--target shadow` the flow to the target is a loss in the volume: there is no sheath,
   strike point or target flux profile.
-- The power is low: without drift 0.2 MW (low density) and 0.65 MW (high density) enter
-  through the core side of the five islands, against 1 and 4 MW of heating. The outermost
-  3% of the island, next to the separatrix, is not in the grid.
+- The power is low, see above. The outermost 3% of the island, next to the separatrix, is not in the grid.
 - The core side of the outer boundary is an equipotential at a floating value. The radial
   electric field of the confined plasma is not imposed. The wall side has zero gradient.
 - The hole at the O-point (12% of the radius) mixes the plasma that crosses it. There is no
   diffusion across it. Profiles shown there are interpolated.
-- On closed surfaces the radial electric field relaxes to zero (no diamagnetic or
-  neoclassical currents). No curvature drift.
+- On the surfaces that no target reaches (inside 28% of the radius) the radial electric field relaxes
+  slowly to zero (no diamagnetic or neoclassical currents). No curvature drift.
 - The anomalous viscosity (`Div_a_Grad_perp_upwind_flows`) takes the density from
   one side depending on the sign of the velocity gradient, so it is not mirror
   symmetric where the density changes strongly between two cells.

@@ -198,6 +198,17 @@ in coronal equilibrium, using a simple formula from `I.H.Hutchinson Nucl. Fusion
 
 which has units of :math:`Wm^3` with :math:`T_e` in eV.
 
+``fixed_fraction_table`` takes the cooling curve from the input: base-10 logarithms of the rate, equally
+spaced in the logarithm of the temperature, with linear interpolation in between. Use it for example for an
+impurity that is lost before it reaches ionisation equilibrium, which radiates much more:
+
+.. code-block:: ini
+
+   [fixed_fraction_table]
+   fraction = 0.03
+   temperature_range = 1, 1000                # First and last temperature [eV]
+   log10_rate = -32.5, -31.4, -31.0, -31.1    # [W m^3]
+
 NOTE:
    By default, fixed fraction radiation is disabled in the core region. This represents the fact that
    the impurity will likely be coronal on closed field lines and feature reduced radiation. This 

@@ -69,6 +69,36 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
           .doc("Electron heat transmission. Not used if there is a potential phi: then "
                "2 + phi / Te")
           .withDefault<BoutReal>(4.8);
+  conduction_limit = options["conduction_limit"]
+                         .doc("Limit the losses to what heat conduction along the field "
+                              "can carry to the targets?")
+                         .withDefault<bool>(false);
+  limit_particles = options["limit_particles"]
+                        .doc("With conduction_limit: limit the particle losses too, and "
+                             "not only the conducted heat?")
+                        .withDefault<bool>(true);
+  const BoutReal kappa_0 = options["kappa_0"]
+                               .doc("Electron heat conductivity at 1 eV [W m^-1 eV^-7/2]")
+                               .withDefault<BoutReal>(2000.);
+  conducted = 8. / 7 * kappa_0 * std::pow(Tnorm, 3.5) / SQ(rho_s0)
+              / (SI::qe * Tnorm * get<BoutReal>(units["inv_meters_cubed"])
+                 / get<BoutReal>(units["seconds"]));
+  exb_fraction = options["exb_fraction"]
+                     .doc("Fraction of the ExB flow through the shadow that is stopped by "
+                          "the targets. Needs exb_drift")
+                     .withDefault<BoutReal>(0.0);
+  const std::string exb_name = options["exb_drift"]
+                                   .doc("Name of the binormal_exb_drift component")
+                                   .withDefault<std::string>("");
+  if (exb_fraction > 0.0) {
+    if (exb_name.empty()) {
+      throw BoutException("target_shadow: exb_fraction needs exb_drift");
+    }
+    exb = readBinormalExBSettings(alloptions[exb_name], units);
+    for (const auto& permission : exb.statePermissions()) {
+      setPermissions(permission);
+    }
+  }
   diagnose = options["diagnose"].doc("Save the losses?").withDefault<bool>(false);
 }
 
@@ -87,6 +117,10 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
   Field3D phi;
   if (has_phi) {
     phi = GET_NOBOUNDARY(Field3D, state["fields"]["phi"]);
+  }
+
+  if (exb_fraction > 0.0) {
+    exb.update(state);
   }
 
   ion_loss = zeroFrom(N);
@@ -110,12 +144,35 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
       electron_loss[i] =
           n * sqrt(te / (TWOPI * Me)) * exp(-std::max(phi[i], 0.0) / te) * inv_length[i];
     }
-    momentum_loss[i] = Mi * V[i] * ion_loss[i];
     ion_energy[i] = gamma_i * ti * ion_loss[i];
     // Only electrons that overcome the sheath potential are lost: 2 Te + e phi each
     const BoutReal electron_heat =
         has_phi ? 2.0 * te + std::max(phi[i], 0.0) : gamma_e * te;
     electron_energy[i] = electron_heat * electron_loss[i];
+    if (conduction_limit) {
+      const BoutReal most = conducted * te * te * te * sqrt(te) * SQ(inv_length[i]);
+      const BoutReal ion_flow = limit_particles ? 0.0 : 2.5 * ti * ion_loss[i];
+      const BoutReal electron_flow = limit_particles ? 0.0 : 2.5 * te * electron_loss[i];
+      const BoutReal ion_heat = ion_energy[i] - ion_flow;
+      const BoutReal heat = electron_energy[i] - electron_flow;
+      const BoutReal factor = most / (most + std::max(ion_heat + heat, 0.0));
+      ion_energy[i] = ion_flow + factor * ion_heat;
+      electron_energy[i] = electron_flow + factor * heat;
+      if (limit_particles) {
+        ion_loss[i] *= factor;
+        electron_loss[i] *= factor;
+      }
+    }
+    if (exb_fraction > 0.0) {
+      // Smooth where the flow reverses, for the Newton solver
+      const BoutReal w = sqrt(SQ(exb.W[i]) + SQ(0.1)) - 0.1;
+      const BoutReal drift_loss = exb_fraction * n * w * inv_length[i];
+      ion_loss[i] += drift_loss;
+      electron_loss[i] += drift_loss;
+      ion_energy[i] += 1.5 * ti * drift_loss;
+      electron_energy[i] += 1.5 * te * drift_loss;
+    }
+    momentum_loss[i] = Mi * V[i] * ion_loss[i];
     energy_loss[i] = ion_energy[i] + electron_energy[i];
   }
 
