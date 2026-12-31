@@ -8,7 +8,8 @@ outside the island taken from measurements instead of a heating source.
                          [--neutrals keep|leave] [--recycling 0.95] [--carbon 0]
                          [--sigma-perp s] [--phi-viscosity nu] [--D-centre D0] [--chi-centre chi0]
                          [--nu nu] [--shadow-recycling R] [--gas n] [--carbon-centre f0] [--carbon-ntau n_e_tau]
-                         [--conduction-limit heat|all] [--exb-fraction f] [--name directory-prefix]
+                         [--conduction-limit heat|all] [--exb-fraction f] [--exb-from rho]
+                         [--secondary-yield y] [--name directory-prefix]
 
 Makes the directories <config>-recycling and <config>-exb, each with a grid and
 an input file made from recycling/BOUT.inp and exb/BOUT.inp:
@@ -26,7 +27,9 @@ over the island half width. traced (standard only): the shadow of the real targe
 the flux surfaces of the island; use --shadow-length 40. --tilt: its tilt. --shadow-length: length of the field
 lines behind the line [m]. --conduction-limit heat: the heat that goes to the targets in the shadow beyond
 the enthalpy of the particles is limited by conduction along the field; all: the particles too.
---exb-fraction: part of the ExB flow through the shadow that is stopped by targets. See target_shadow.hxx.
+--exb-fraction: part of the ExB flow through the shadow that is stopped by targets; with --exb-from rho it
+rises from 0 there to this value at the separatrix. --secondary-yield: secondary electrons from the targets,
+relative to graphite. See target_shadow.hxx.
 --sigma-perp [S/m], --phi-viscosity [m^2/s]: perpendicular current in the potential, see current_balance.hxx.
 Default with shadow and traced: 1e-5 and 0.3. A sigma of 0.03, the default for the plates, holds the
 radial electric field near the O-point at zero and heats it with the current that it drives.
@@ -84,6 +87,8 @@ p.add_argument("--neutrals", choices=("keep", "leave"), default="keep")
 p.add_argument("--sigma-perp", type=float)
 p.add_argument("--phi-viscosity", type=float)
 p.add_argument("--exb-fraction", type=float, default=0.0)
+p.add_argument("--exb-from", type=float)
+p.add_argument("--secondary-yield", type=float, default=0.0)
 p.add_argument("--conduction-limit", choices=("heat", "all"))
 p.add_argument("--limiter", type=float)
 p.add_argument("--hole", type=float, default=0.12)
@@ -157,6 +162,10 @@ for case in ("recycling", "exb"):
             flux[x] = 0.25 * o.gas * 1e17 * v * facing * np.sqrt(G["g11"][x]) / G["dx"][x]
             for name_, value in (("Nd_src", flux), ("Pd_src", flux * 4 / 3 * energy)):
                 g.createVariable(name_, "f8", g["J"].dimensions)[:] = value
+    if o.exb_from is not None:  # The part of the drift that is stopped rises from 0 there to its value at the separatrix
+        with Dataset(f"{d}/grid.nc", "r+") as g:
+            weight = np.clip((np.array(g["rho"][:]) - o.exb_from) / (1 - o.exb_from), 0, None)
+            g.createVariable("shadow_exb_weight", "f8", g["J"].dimensions)[:] = np.repeat(weight[:, None], g["J"].shape[1], 1)
     if o.carbon_centre is not None:
         with Dataset(f"{d}/grid.nc", "r+") as g:
             peak = np.exp(-((np.array(g["rho"][:]) / CARBON_WIDTH) ** 2))
@@ -200,6 +209,8 @@ for case in ("recycling", "exb"):
         t = t.replace("sheath_boundary_simple,", "target_shadow,")
         t += ("\n[target_shadow]\nrecycle_multiplier = "
               f"{o.recycling if o.shadow_recycling is None else o.shadow_recycling}\ndiagnose = true\n")
+        if o.secondary_yield:
+            t = t.replace("[target_shadow]\n", f"[target_shadow]\nsecondary_yield = {o.secondary_yield}\n")
         if o.conduction_limit:
             t = t.replace("[target_shadow]\n", "[target_shadow]\nconduction_limit = true\n"
                           f"limit_particles = {str(o.conduction_limit == 'all').lower()}\n")

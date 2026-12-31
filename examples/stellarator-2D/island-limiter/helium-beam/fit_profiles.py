@@ -37,7 +37,7 @@ LIMITS = {
     "chi-centre": (0.002, 5, 1.5, 0.4), "chi": (0.02, 10, 1.5, 0.4), "shadow-length": (25, 400, 0.7, 0.4),
     "carbon": (3e-4, 0.1, 1.0, 0.4),
     "carbon-centre": (3e-4, 0.3, 1.0, 0.4), "gas": (1e-3, 3, 1.5, 0.4), "drift": (0.02, 1, 2.0, 0.4),
-    "exb-fraction": (3e-3, 1, 1.5, 0.4), "shadow-recycling": (0.02, 0.98, 1.0, 0.2)}
+    "exb-fraction": (3e-3, 1, 1.5, 0.4), "secondary-yield": (0.05, 1, 1.0, 0.4), "shadow-recycling": (0.02, 0.98, 1.0, 0.2)}
 
 argv = sys.argv[1:]
 split = argv.index("--") if "--" in argv else len(argv)
@@ -85,8 +85,8 @@ def residual(name, x, previous):
     shutil.rmtree(f"{name}-{other}")
     d = f"{name}-{kind}"
     shutil.copy(f"{previous}/BOUT.restart.0.nc", d)
-    t = open(f"{d}/BOUT.inp").read()  # 8 ms, and no small first steps
-    t = re.sub(r"(?m)^nout = .*\ntimestep = .*", "nout = 4\ntimestep = 5e5", t, count=1)
+    t = open(f"{d}/BOUT.inp").read()  # 20 ms, and no small first steps
+    t = re.sub(r"(?m)^nout = .*\ntimestep = .*", "nout = 4\ntimestep = 1.2e6", t, count=1)
     t = t.replace("timestep = 0.1\n", "timestep = 100\n")
     open(f"{d}/BOUT.inp", "w").write(t)
     note = ""

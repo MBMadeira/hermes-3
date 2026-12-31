@@ -33,7 +33,8 @@
 ///     S = - exb_fraction n |w| / L
 ///
 /// for ions and electrons alike, with the energy 3/2 T each. 1 would be a target that covers the
-/// whole ignored direction. For a target module in every field period the fraction is of the
+/// whole ignored direction. If the grid has a variable `shadow_exb_weight` it multiplies the
+/// fraction, because a plate reaches the outer surfaces over more of its length. For a target module in every field period the fraction is of the
 /// order of the length of the module over that of the period.
 ///
 /// Heat reaches the targets by conduction, which cannot carry the losses above if the plasma is
@@ -49,6 +50,13 @@
 /// beyond the enthalpy 5/2 T of the particles is limited. For L = 40 m: F = 0.9 at
 /// 1e18 m^-3 and 45 eV, 0.06 at 2e19 m^-3 and 17 eV.
 ///
+/// Electrons that hit graphite set free others, which return to the plasma. With
+/// `secondary_yield` > 0 the electron loss is multiplied by 1 - delta(Te), so that the sheath
+/// potential is lower: at 75 eV and yield 1 it is 1.6 Te and not 2.8 Te. delta is the yield of
+/// graphite (maximum 1 at 300 eV, Young-Dekker curve) averaged over a Maxwellian, times
+/// `secondary_yield`, and at most 0.8. A magnetic field at grazing incidence sends
+/// some of the electrons back to the target: that is a smaller secondary_yield.
+///
 ///   - Neutrals: a fraction `recycle_multiplier` comes back in the same place
 ///
 /// Must come after the species and after the component that sets the potential.
@@ -63,6 +71,7 @@ struct TargetShadow : public NamedComponent<TargetShadow> {
   ///   - conduction_limit     Default false
   ///   - limit_particles      Include the particles in the limit? Default true
   ///   - kappa_0              Heat conductivity at 1 eV [W m^-1 eV^-7/2]. Default 2000
+  ///   - secondary_yield      Default 0: no secondary electrons
   ///   - exb_drift            Name of the binormal_exb_drift component. Default none
   ///   - exb_fraction         Default 0
   ///   - diagnose             Save the losses? Default false
@@ -80,7 +89,10 @@ private:
   bool conduction_limit;   ///< Limit the losses by heat conduction to the targets?
   bool limit_particles;    ///< Limit the particle losses too?
   BoutReal conducted;      ///< P_c = conducted Te^(7/2) / L^2, normalised
+  BoutReal temperature_eV;  ///< Tnorm, for the yield
+  BoutReal secondary_yield; ///< Multiplies the secondary electron yield of graphite
   BoutReal exb_fraction;   ///< Fraction of the drift that is stopped by targets
+  Field3D exb_weight;      ///< Its dependence on position, from the grid
   BinormalExBSettings exb; ///< The drift, if exb_fraction > 0
   bool diagnose;
 

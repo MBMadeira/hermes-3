@@ -83,6 +83,11 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
   conducted = 8. / 7 * kappa_0 * std::pow(Tnorm, 3.5) / SQ(rho_s0)
               / (SI::qe * Tnorm * get<BoutReal>(units["inv_meters_cubed"])
                  / get<BoutReal>(units["seconds"]));
+  temperature_eV = Tnorm;
+  secondary_yield = options["secondary_yield"]
+                        .doc("Secondary electron emission of the targets, relative to "
+                             "graphite at normal incidence")
+                        .withDefault<BoutReal>(0.0);
   exb_fraction = options["exb_fraction"]
                      .doc("Fraction of the ExB flow through the shadow that is stopped by "
                           "the targets. Needs exb_drift")
@@ -95,6 +100,11 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
       throw BoutException("target_shadow: exb_fraction needs exb_drift");
     }
     exb = readBinormalExBSettings(alloptions[exb_name], units);
+    Field2D weight_2d;
+    if (bout::globals::mesh->get(weight_2d, "shadow_exb_weight") != 0) {
+      weight_2d = 1.0;
+    }
+    exb_weight = weight_2d;
     for (const auto& permission : exb.statePermissions()) {
       setPermissions(permission);
     }
@@ -139,15 +149,25 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
     const BoutReal ti = floor(Ti[i], 1e-5);
     ion_loss[i] = n * sqrt((te + ti) / Mi) * inv_length[i];
     electron_loss[i] = ion_loss[i];
+    // Secondary electrons per incident one: graphite, fit to the average over a Maxwellian
+    const BoutReal delta =
+        secondary_yield > 0.0
+            ? std::min(0.8, secondary_yield * 0.875
+                                * (1. - exp(-pow(te * temperature_eV / 46.4, 1.035))))
+            : 0.0;
     if (has_phi) {
       // The wall is at phi = 0. Below that the electron loss is saturated
       electron_loss[i] =
-          n * sqrt(te / (TWOPI * Me)) * exp(-std::max(phi[i], 0.0) / te) * inv_length[i];
+          n * sqrt(te / (TWOPI * Me)) * exp(-std::max(phi[i], 0.0) / te) * inv_length[i]
+          * (1. - delta);
     }
     ion_energy[i] = gamma_i * ti * ion_loss[i];
-    // Only electrons that overcome the sheath potential are lost: 2 Te + e phi each
+    // Only electrons that overcome the sheath potential are lost: 2 Te + e phi each. Secondary
+    // electrons bring e phi back
+    const BoutReal incident = 1. / (1. - delta);
     const BoutReal electron_heat =
-        has_phi ? 2.0 * te + std::max(phi[i], 0.0) : gamma_e * te;
+        has_phi ? 2.0 * te * incident + std::max(phi[i], 0.0)
+                : (gamma_e + 2.0 * (incident - 1.) - log(incident)) * te;
     electron_energy[i] = electron_heat * electron_loss[i];
     if (conduction_limit) {
       const BoutReal most = conducted * te * te * te * sqrt(te) * SQ(inv_length[i]);
@@ -166,7 +186,7 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
     if (exb_fraction > 0.0) {
       // Smooth where the flow reverses, for the Newton solver
       const BoutReal w = sqrt(SQ(exb.W[i]) + SQ(0.1)) - 0.1;
-      const BoutReal drift_loss = exb_fraction * n * w * inv_length[i];
+      const BoutReal drift_loss = exb_fraction * exb_weight[i] * n * w * inv_length[i];
       ion_loss[i] += drift_loss;
       electron_loss[i] += drift_loss;
       ion_energy[i] += 1.5 * ti * drift_loss;
