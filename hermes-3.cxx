@@ -44,6 +44,7 @@
 #include "include/electromagnetic.hxx"
 #include "include/current_balance.hxx"
 #include "include/target_shadow.hxx"
+#include "include/ending_lines.hxx"
 #include "include/electron_force_balance.hxx"
 #include "include/evolve_density.hxx"
 #include "include/evolve_energy.hxx"

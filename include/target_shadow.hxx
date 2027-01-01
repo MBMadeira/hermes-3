@@ -87,6 +87,8 @@ struct TargetShadow : public NamedComponent<TargetShadow> {
   ///   - secondary_yield      Default 0: no secondary electrons
   ///   - exb_drift            Name of the binormal_exb_drift component. Default none
   ///   - exb_fraction         Default 0
+  ///   - ending_lines         Grid variable with the part of the lines that end on both sides before the next
+  ///                          cell. Lines that end at the edge of the shadow are then lost too. Default none
   ///   - diagnose             Save the losses? Default false
   TargetShadow(std::string name, Options& alloptions, Solver*);
 
@@ -110,6 +112,8 @@ private:
   BoutReal exb_fraction;   ///< Fraction of the drift that is stopped by targets
   Field3D exb_weight;      ///< Its dependence on position, from the grid
   BinormalExBSettings exb; ///< The drift, if exb_fraction > 0
+  bool front;                   ///< Targets at the edge of the shadow?
+  Field3D front_down, front_up; ///< Their area over the volume of the cell, on the two sides
   bool diagnose;
 
   Field3D ion_loss, electron_loss; ///< Particle losses

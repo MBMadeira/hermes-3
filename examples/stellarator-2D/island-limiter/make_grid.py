@@ -24,7 +24,8 @@ targets and the length of the field lines in it, from field line tracing, averag
 island is then 4.0 cm wide (half width, average over the toroidal angle for diffusion) with
 circuits as long as traced.
 --D, --chi: values at the O-point and at the separatrix [m^2/s]. They rise with the flux to the power
---steepness in between. --target radial (default for model): a thin plate from rho
+--steepness in between (--steepness-chi: another one for chi). --wall-D, --wall-chi: other values on the wall side beyond 0.4 of the
+radius, where the shadow of the targets is. --target radial (default for model): a thin plate from rho
 outwards at angle 0, with a target face on each side.
 
 The grid covers 12-97% of the island radius: the small hole at the O-point replaces
@@ -68,11 +69,12 @@ CONFIGS={'model':dict(m=5,W2=0.05,Th=1.0e-3,rl=0.6,rs=0.5), 'low':dict(m=6,W2=0.
 p=argparse.ArgumentParser(); p.add_argument('nx',type=int); p.add_argument('ny',type=int); p.add_argument('out')
 p.add_argument('--config',default='model',choices=('model','low','standard','high')); p.add_argument('--drift',type=float,default=1.0)
 p.add_argument('--no-sources',action='store_true'); p.add_argument('--limiter',type=float)
-p.add_argument('--target',choices=('plate','radial','shadow','traced')); p.add_argument('--D',type=float,nargs=2); p.add_argument('--chi',type=float,nargs=2); p.add_argument('--nu',type=float,nargs=2); p.add_argument('--steepness',type=float,default=1.); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--shadow-map',default=os.path.join(os.path.dirname(os.path.abspath(__file__)),'helium-beam','shadow_mean.txt')); p.add_argument('--tilt',type=float,default=0.); p.add_argument('--hole',type=float,default=0.12); p.add_argument('--edge',type=float,default=0.97); p.add_argument('--xpoint',type=float); p.add_argument('--finest',type=float,default=0.004); p.add_argument('--outside-map',default=os.path.join(os.path.dirname(os.path.abspath(__file__)),'helium-beam','shadow_outside.txt'))
+p.add_argument('--target',choices=('plate','radial','shadow','traced')); p.add_argument('--D',type=float,nargs=2); p.add_argument('--chi',type=float,nargs=2); p.add_argument('--nu',type=float,nargs=2); p.add_argument('--steepness',type=float,default=1.); p.add_argument('--steepness-chi',type=float); p.add_argument('--wall-D',type=float); p.add_argument('--wall-chi',type=float); p.add_argument('--shadow-length',type=float,default=40.); p.add_argument('--shadow-map',default=os.path.join(os.path.dirname(os.path.abspath(__file__)),'helium-beam','shadow_mean.txt')); p.add_argument('--tilt',type=float,default=0.); p.add_argument('--hole',type=float,default=0.12); p.add_argument('--edge',type=float,default=0.97); p.add_argument('--xpoint',type=float); p.add_argument('--finest',type=float,default=0.004); p.add_argument('--outside-map',default=os.path.join(os.path.dirname(os.path.abspath(__file__)),'helium-beam','shadow_outside.txt'))
 o=p.parse_args(); nx,ny,out,drift=o.nx,o.ny,o.out,o.drift
 c=CONFIGS['traced' if o.target=='traced' else o.config]; m,W2=c['m'],c['W2']; pos=o.limiter if o.limiter is not None else c['rl']; tilt=o.tilt
 target=o.target or ('radial' if o.config=='model' else 'plate')
 R0,rs,Bt=5.5,c['rs'],2.5
+WALL_FROM=0.4  # --wall-D, --wall-chi: from this radius on, where the shadow of the real targets starts
 xm=Bt*rs*W2
 def strength(Th): s=Th*R0/rs/xm; return s, s*xm**2/4
 Th=c['Th'] or 1e-3; s,d=strength(Th)
@@ -180,7 +182,9 @@ if closed: D.createVariable('shadow_inv_length','f8',('x','y'))[:]=SH
 if target=='traced': D.createVariable('shadow_line_inv_length','f8',('x','y'))[:]=LI; D.createVariable('shadow_part','f8',('x','y'))[:]=PA
 for k,q in (('D',o.D),('chi',o.chi),('nu',o.nu or o.D)):  # [m^2/s] at the O-point and at the separatrix, with the flux to the power --steepness between
     if q:
-        for sp in ('d+','e') if k!='nu' else ('d+',): D.createVariable(k+'_'+sp,'f8',('x','y'))[:]=(q[0]+(q[1]-q[0])*np.minimum(rho,1)**(2*o.steepness))[:,None]
+        q_=np.repeat((q[0]+(q[1]-q[0])*np.minimum(rho,1)**(2*(o.steepness_chi if k=='chi' and o.steepness_chi else o.steepness)))[:,None],ny,1); w_={'D':o.wall_D,'chi':o.wall_chi,'nu':o.wall_D}[k]
+        if w_ is not None: q_[(rho[:,None]>WALL_FROM)&(np.cos(tc)>0)]=w_
+        for sp in ('d+','e') if k!='nu' else ('d+',): D.createVariable(k+'_'+sp,'f8',('x','y'))[:]=q_
 D.createVariable('is_pump','f8',('x','y'))[:]=pump
 for k in ('bxcvx','bxcvy','bxcvz'): D.createVariable(k,'f8',('x','y'))[:]=0.
 nu=V['g_23']*drift/R0**2  # dz/dy along the field

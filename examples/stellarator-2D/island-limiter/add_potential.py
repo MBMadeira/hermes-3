@@ -56,7 +56,7 @@ def balance(G, n, Te, Ti, Mv, sigma_perp):
             Ta, Tb = Te[xs][:, a], Te[xs][:, b]
             T = 0.5 * (Ta + Tb)
             c = sig(T) / (0.5 * (dl[xs][:, a] + dl[xs][:, b])) * 0.5 * (
-                area[xs][:, a] + area[xs][:, b]) * np.maximum(connected[xs][:, a], connected[xs][:, b])
+                area[xs][:, a] + area[xs][:, b]) * np.minimum(connected[xs][:, a], connected[xs][:, b])
             I = c * (1.71 * (Tb - Ta) + T * np.log(n[xs][:, b] / n[xs][:, a])
                      - phi[xs][:, b] + phi[xs][:, a])
             R[xs][:, a] += I

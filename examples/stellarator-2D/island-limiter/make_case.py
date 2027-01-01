@@ -43,7 +43,8 @@ relative to graphite. See target_shadow.hxx.
 Default with shadow and traced: 1e-5 and 0.3. A sigma of 0.03, the default for the plates, holds the
 radial electric field near the O-point at zero and heats it with the current that it drives.
 --neutrals leave: neutrals that reach the outer boundary leave the island. keep: they
-are reflected there.
+are reflected there. return: they leave into the confined plasma, and come back from the wall side, where the divertor is.
+--wall-D, --wall-chi, --steepness-chi: see make_grid.py.
 --nu: anomalous viscosity. Default: the same as D, also its profile. A viscosity much
 larger than D holds pressure differences along the field line near the O-point.
 --D-centre, --chi-centre: values at the O-point. D and chi then rise with the
@@ -94,7 +95,7 @@ p.add_argument("--target", choices=("plate", "radial", "shadow", "traced"), defa
 p.add_argument("--tilt", type=float, default=0.0)
 p.add_argument("--shadow-length", type=float, default=60.0)
 p.add_argument("--shadow-map")
-p.add_argument("--neutrals", choices=("keep", "leave"), default="keep")
+p.add_argument("--neutrals", choices=("keep", "leave", "return"), default="keep")
 p.add_argument("--sigma-perp", type=float)
 p.add_argument("--phi-viscosity", type=float)
 p.add_argument("--exb-fraction", type=float, default=0.0)
@@ -116,6 +117,9 @@ p.add_argument("--name")
 p.add_argument("--D-centre", type=float)
 p.add_argument("--chi-centre", type=float)
 p.add_argument("--steepness", type=float, default=1.0)
+p.add_argument("--steepness-chi", type=float)
+p.add_argument("--wall-D", type=float)
+p.add_argument("--wall-chi", type=float)
 p.add_argument("--core", type=float, nargs=2)
 p.add_argument("--wall", type=float, nargs=2)
 p.add_argument("--gas", type=float, default=0.0)
@@ -130,7 +134,7 @@ if o.carbon_centre is not None and not o.carbon:
 closed = o.target in ("shadow", "traced")  # No wall
 if o.target == "traced" and o.config != "standard":
     p.error("--target traced is for standard")
-profile = o.D_centre is not None or o.chi_centre is not None
+profile = any(q is not None for q in (o.D_centre, o.chi_centre, o.wall_D, o.wall_chi))
 values = SCAN[o.density] if o.density else VALUES[o.config]
 D = o.D or (0.2 if o.density else 0.5)
 (nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
@@ -163,6 +167,7 @@ for case in ("recycling", "exb"):
                        str(o.chi if o.chi_centre is None else o.chi_centre), str(o.chi)] if profile else []),
                     *(["--shadow-map", o.shadow_map] if o.shadow_map else []), "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
                     "--edge", str(o.edge), "--finest", str(o.finest), *(["--xpoint", str(o.xpoint)] if o.xpoint else []),
+                    *[q for k in ("steepness-chi", "wall-D", "wall-chi") if (v := vars(o)[k.replace("-", "_")]) is not None for q in (f"--{k}", str(v))],
                     "--steepness", str(o.steepness), "--drift", str(o.drift * (-1 if o.field == "reversed" else 1) if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
     # O-point goes from one end of the target to the other and is packed towards it,
@@ -227,6 +232,9 @@ for case in ("recycling", "exb"):
         t = t.replace("sigma_perp = 3e-2 ", f"outer_equipotential = mesh:side\nsigma_perp = {sigma} ", 1)
     if case == "exb" and o.target == "traced":
         t = t.replace("[current_balance]", "[current_balance]\nending_lines = shadow_part", 1)
+    if o.target == "traced":  # Lines that end in the shadow carry nothing to the next cell. Last component
+        t, n = re.subn(r"(?ms)^(components = \([^)]*)\)", r"\1, ending_lines)", t)
+        assert n == 1
     if case == "exb" and closed and not wall:  # No plasma flows in from behind the island, except what flowed out
         assert t.count("inner_axis = true") == 1
         t = t.replace("inner_axis = true", "outer_reservoir = mesh:side\ninner_axis = true", 1)
@@ -237,6 +245,8 @@ for case in ("recycling", "exb"):
         assert n == 1
         t += ("\n[target_shadow]\nrecycle_multiplier = "
               f"{o.recycling if o.shadow_recycling is None else o.shadow_recycling}\ndiagnose = true\n")
+        if o.target == "traced":
+            t = t.replace("[target_shadow]\n", "[target_shadow]\nending_lines = shadow_part\n")
         if o.secondary_yield:
             t = t.replace("[target_shadow]\n", f"[target_shadow]\nsecondary_yield = {o.secondary_yield}\n")
         if o.conduction_limit:
@@ -251,11 +261,16 @@ for case in ("recycling", "exb"):
     if o.xpoint:
         assert t.count("\n[mesh]\n") == 1
         t = t.replace("\n[mesh]\n", "\nNXPE = 1\n\n[mesh]\ntype = island   # See include/island_mesh.hxx\n", 1)
-    if o.neutrals == "leave":
+    if o.neutrals in ("leave", "return"):
         assert t.count("target_recycle = true\n") == 1
         t = t.replace("target_recycle = true\n", "target_recycle = true\nsol_recycle = true\n"
                       "sol_recycle_multiplier = 1\nneutral_pump = true\n"
                       "pump_recycle_multiplier = 0\n")
+    if o.neutrals == "return":  # Only the side of the confined plasma takes them
+        with Dataset(f"{d}/grid.nc", "r+") as g:
+            ny = g["J"].shape[1]
+            core = np.cos(a + (b - a) / 2 / np.pi * (np.arange(ny) + 0.5) * 2 * np.pi / ny) < 0
+            g["is_pump"][:] = np.array(g["is_pump"][:]) * core
     if "lag_limiter_gradient" not in t:
         t = t.replace("type = neutral_mixed", "type = neutral_mixed\nlag_limiter_gradient = true")
     t = re.sub(r"(?m)^nout = .*\ntimestep = .*",

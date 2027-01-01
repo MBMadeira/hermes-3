@@ -179,7 +179,7 @@ void CurrentBalance::transform_impl(GuardedOptions& state) {
 
   // Part of the field lines that go from a cell to the next one
   auto joined = [&](int x, int y) {
-    return std::max(connected(x, y, 0), connected(x, y + 1, 0));
+    return std::min(connected(x, y, 0), connected(x, y + 1, 0));
   };
   // Ohm's law at cell faces between cells y and y + 1
   auto current = [&](int x, int y) {

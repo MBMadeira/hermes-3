@@ -83,6 +83,7 @@ set(HERMES_SOURCES
     src/electromagnetic.cxx
     src/current_balance.cxx
     src/target_shadow.cxx
+    src/ending_lines.cxx
     src/electron_force_balance.cxx
     src/evolve_density.cxx
     src/evolve_energy.cxx
@@ -151,6 +152,7 @@ set(HERMES_SOURCES
     include/electromagnetic.hxx
     include/current_balance.hxx
     include/target_shadow.hxx
+    include/ending_lines.hxx
     include/electron_force_balance.hxx
     include/evolve_density.hxx
     include/evolve_energy.hxx

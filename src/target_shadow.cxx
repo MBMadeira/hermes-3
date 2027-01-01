@@ -142,6 +142,38 @@ TargetShadow::TargetShadow(std::string name, Options& alloptions, Solver*)
       setPermissions(permission);
     }
   }
+  const auto ending_name =
+      options["ending_lines"]
+          .doc("Grid variable with the part of the field lines in a cell that end on both "
+               "sides before the next cell, e.g. shadow_part. Then those lines that end at "
+               "the edge of the shadow are a loss too. Use it with the component "
+               "ending_lines. Default: none")
+          .withDefault<std::string>("");
+  front = !ending_name.empty();
+  if (front) {
+    Field2D part;
+    if (mesh->get(part, ending_name) != 0) {
+      throw BoutException("target_shadow: '{}' is not in the grid", ending_name);
+    }
+    mesh->communicate(part);
+    front_down = 0.0;
+    front_up = 0.0;
+    const auto* coord = mesh->getCoordinates();
+    for (int x = mesh->xstart; x <= mesh->xend; x++) {
+      for (int y = mesh->ystart; y <= mesh->yend; y++) {
+        // Area of the face over the volume of the cell
+        auto area = [&](int ya) {
+          return 0.5
+                 * (coord->J()(x, y, 0) / sqrt(coord->g_22()(x, y, 0))
+                    + coord->J()(x, ya, 0) / sqrt(coord->g_22()(x, ya, 0)))
+                 / (coord->J()(x, y, 0) * coord->dy()(x, y, 0));
+        };
+        front_down(x, y, 0) =
+            std::max(part(x, y - 1) - part(x, y), 0.0) * area(y - 1);
+        front_up(x, y, 0) = std::max(part(x, y + 1) - part(x, y), 0.0) * area(y + 1);
+      }
+    }
+  }
   diagnose = options["diagnose"].doc("Save the losses?").withDefault<bool>(false);
 }
 
@@ -252,6 +284,40 @@ void TargetShadow::transform_impl(GuardedOptions& state) {
     }
     momentum_loss[i] = Mi * V[i] * ion_loss[i];
     energy_loss[i] = ion_energy[i] + electron_energy[i];
+  }
+
+  if (front) { // Targets at the edge of the shadow, where field lines from the rest of the island end
+    BOUT_FOR(i, N.getRegion("RGN_NOBNDRY")) {
+      const BoutReal faces = front_down[i] + front_up[i];
+      if (faces <= 0.0) {
+        continue;
+      }
+      const BoutReal n = std::max(N[i], 0.0);
+      const BoutReal te = floor(Te[i], 1e-5);
+      const BoutReal ti = floor(Ti[i], 1e-5);
+      const BoutReal cs = sqrt((te + ti) / Mi);
+      const BoutReal down = front_down[i] * std::max(cs, -V[i]);
+      const BoutReal up = front_up[i] * std::max(cs, V[i]);
+      const BoutReal loss = n * (down + up);
+      const BoutReal delta =
+          FieldLineTargets::secondaryElectrons(te * temperature_eV, secondary_yield);
+      BoutReal electrons_lost = loss;
+      BoutReal sheath = te * log((1. - delta) * sqrt(te / (TWOPI * Me)) / cs); // Without current
+      if (has_phi) {
+        sheath = std::max(phi[i], 0.0);
+        electrons_lost =
+            n * faces * (1. - delta) * sqrt(te / (TWOPI * Me)) * exp(-sheath / te);
+      }
+      const BoutReal from_ions = gamma_i * ti * loss;
+      const BoutReal from_electrons = (2. * te / (1. - delta) + sheath) * electrons_lost;
+      ion_loss[i] += loss;
+      electron_loss[i] += electrons_lost;
+      ion_energy[i] += from_ions;
+      electron_energy[i] += from_electrons;
+      momentum_loss[i] +=
+          Mi * n * (up * std::max(cs, V[i]) - down * std::max(cs, -V[i]));
+      energy_loss[i] += from_ions + from_electrons;
+    }
   }
 
   subtract(ions["density_source"], ion_loss);
