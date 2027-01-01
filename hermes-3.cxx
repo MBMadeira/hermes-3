@@ -57,6 +57,7 @@
 #include "include/fixed_temperature.hxx"
 #include "include/fixed_velocity.hxx"
 #include "include/ionisation.hxx"
+#include "include/island_mesh.hxx"
 #include "include/isothermal.hxx"
 #include "include/izn_rec_reaction.hxx"
 #include "include/neutral_boundary.hxx"

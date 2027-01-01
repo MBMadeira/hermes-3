@@ -90,6 +90,7 @@ set(HERMES_SOURCES
     src/evolve_momentum.cxx
     src/external_apar.cxx
     src/guarded_options.cxx
+    src/island_mesh.cxx
     src/isothermal.cxx
     src/quasineutral.cxx
     src/diamagnetic_drift.cxx

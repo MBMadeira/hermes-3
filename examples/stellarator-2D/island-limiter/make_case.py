@@ -21,6 +21,9 @@ arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW, 3e19 m^-3 at 3 MW and 6e19 
 their D = 0.2 and chi = 1.5 m^2/s. The directories are then called
 standard-lowdens-*, standard-mediumdens-* and standard-highdens-*.
 Then prints the commands to run.
+--xpoint R: the grid goes through the separatrix to R times the radius of the island (1.3, with --finest 0.015 --nx 38), with the
+confined plasma on one side and the region between the islands and the targets on the other. --core is then the plasma at the outer boundary on the core
+side, 1 cm inside the last closed surface, not at the separatrix. Needs two processors and mesh:type = island.
 --wall n T: density and temperature outside the wall-facing half. Use it with the drift. The default
 with --density is zero gradient: then no plasma is lost there, and the ExB flow brings back only what it carries out
 elsewhere (outer_reservoir in binormal_exb_drift.hxx).
@@ -116,6 +119,9 @@ p.add_argument("--steepness", type=float, default=1.0)
 p.add_argument("--core", type=float, nargs=2)
 p.add_argument("--wall", type=float, nargs=2)
 p.add_argument("--gas", type=float, default=0.0)
+p.add_argument("--edge", type=float, default=0.97)
+p.add_argument("--xpoint", type=float)
+p.add_argument("--finest", type=float, default=0.004)
 o = p.parse_args()
 if o.density and o.config != "standard":
     p.error("--density is for standard")
@@ -128,6 +134,10 @@ profile = o.D_centre is not None or o.chi_centre is not None
 values = SCAN[o.density] if o.density else VALUES[o.config]
 D = o.D or (0.2 if o.density else 0.5)
 (nc, Tc), wall = o.core or values[0], o.wall or values[1]  # wall None: zero gradient
+if o.xpoint:
+    if o.target != "traced":
+        p.error("--xpoint needs --target traced")
+    wall = wall or (0.03 * nc, 0.2 * Tc)  # The targets have taken nearly all before
 # Anomalous perpendicular conductivity [S/m]. With a plate it has to be large, and larger at high
 # density: with 3e-2 that case does not converge at the target. In the shadow geometry the ion viscosity damps the cell-size structures, and sigma can
 # be of the order of what ion-neutral friction and viscosity give. With 0.03 S/m its current heats the
@@ -152,6 +162,7 @@ for case in ("recycling", "exb"):
                     *(["--D", str(D if o.D_centre is None else o.D_centre), str(D), "--chi",
                        str(o.chi if o.chi_centre is None else o.chi_centre), str(o.chi)] if profile else []),
                     *(["--shadow-map", o.shadow_map] if o.shadow_map else []), "--tilt", str(o.tilt), "--shadow-length", str(o.shadow_length),
+                    "--edge", str(o.edge), "--finest", str(o.finest), *(["--xpoint", str(o.xpoint)] if o.xpoint else []),
                     "--steepness", str(o.steepness), "--drift", str(o.drift * (-1 if o.field == "reversed" else 1) if case == "exb" else 1.0)], check=True)
     # 1 on the core-facing half and 0 on the wall-facing half. The angle around the
     # O-point goes from one end of the target to the other and is packed towards it,
@@ -159,7 +170,7 @@ for case in ("recycling", "exb"):
     with Dataset(f"{d}/grid.nc") as g:
         a, b = float(g["theta_target"][-1]), float(g["theta_end"][-1])
     yy = "y" if closed else "(y - 0.75*sin(y))"
-    side = f"0.5 * (1 - tanh(cos({a:.4f} + {(b - a) / 2 / np.pi:.4f}*{yy}) / 0.2))"
+    side = f"0.5 * (1 - tanh(cos({a:.4f} + {(b - a) / 2 / np.pi:.4f}*{yy}) / {0.02 if o.xpoint else 0.2}))"
     if o.gas:  # Atoms that enter through the wall-facing half: 1/4 n v per area, in the outermost cells
         with Dataset(f"{d}/grid.nc", "r+") as g:
             G = {k: np.array(g[k][:]) for k in ("g11", "dx", "J")}
@@ -237,6 +248,9 @@ for case in ("recycling", "exb"):
             t = t.replace("[target_shadow]\n", f"[target_shadow]\nexb_drift = binormal_exb_drift\nexb_fraction = {o.exb_fraction}\n")
         if case == "exb":
             t = re.sub(r"(?m)^([ar]tol) = \S+.*", r"\1 = 1e-5", t)
+    if o.xpoint:
+        assert t.count("\n[mesh]\n") == 1
+        t = t.replace("\n[mesh]\n", "\nNXPE = 1\n\n[mesh]\ntype = island   # See include/island_mesh.hxx\n", 1)
     if o.neutrals == "leave":
         assert t.count("target_recycle = true\n") == 1
         t = t.replace("target_recycle = true\n", "target_recycle = true\nsol_recycle = true\n"
@@ -249,6 +263,15 @@ for case in ("recycling", "exb"):
     open(f"{d}/BOUT.inp", "w").write(t)
 
 a = name
+if o.xpoint:
+    print(f"""
+On two processors, one for each half of the island:
+
+mpirun -np 2 hermes-3 -d {a}-recycling
+python3 {os.path.relpath(here)}/xpoint_restart.py {a}-recycling {a}-exb {sigma}
+mpirun -np 2 hermes-3 -d {a}-exb restart
+python3 {os.path.relpath(here)}/join_halves.py {a}-exb   # For the scripts in helium-beam/""")
+    sys.exit()
 print(f"""
 hermes-3 -d {a}-recycling
 python3 {os.path.relpath(here)}/add_potential.py {a}-recycling/BOUT.restart.0.nc {a}-exb/grid.nc {a}-exb/BOUT.restart.0.nc {sigma}

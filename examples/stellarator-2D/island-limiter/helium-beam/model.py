@@ -39,7 +39,8 @@ def read(run):
 
 def power(run):
     """Power through the outer boundary into all five islands, and to the targets [MW]. Diffusion and conduction of ions
-    and electrons from the saved flows, plus the net ExB flow"""
+    and electrons from the saved flows, plus the net ExB flow. With plasma on both sides of the separatrix (make_case.py
+    --xpoint, after join_halves.py): through the core side, and to the targets plus out of the wall side"""
     with Dataset(f"{run}/BOUT.dmp.0.nc") as D:
         t = np.ma.filled(D["t_array"][:], np.nan)
         k = np.where(np.abs(t) < 1e20)[0][-1]
@@ -57,7 +58,20 @@ def power(run):
         if "Ee_exb" in D.variables:
             flow += ((get("Ed+_exb") + get("Ee_exb"))[2:-2, 2:-2] * cells).sum() * unit
         targets = (get("shadow_energy_loss")[2:-2, 2:-2] * cells).sum() * unit
+        if os.path.exists(f"{run}/grid.nc") and "ix_separatrix" in Dataset(f"{run}/grid.nc").variables:
+            across = -sum(get(f"ef{s}_tot_xlow")[-2, 2:-2] * D[f"ef{s}_tot_xlow"].conversion for s in ("d+", "e"))
+            core = np.cos((np.arange(len(across)) + 0.5) * 2 * np.pi / len(across)) < 0
+            flow, targets = flow + 0 * targets - across[~core].sum(), targets - across[~core].sum()
     return 5e-6 * flow, 5e-6 * targets
+
+
+def separatrix(run):
+    """n [1e18 m^-3] and Te [eV] at the separatrix, average over the core side. For runs with plasma on both sides"""
+    with Dataset(f"{run}/grid.nc") as G:
+        rho = np.array(G["rho"][2:-2])
+    T, n = read(run)
+    core = np.cos((np.arange(n.shape[1]) + 0.5) * 2 * np.pi / n.shape[1]) < 0
+    return [np.interp(1, rho, q[:, core].mean(1)) for q in (n, T)]
 
 
 def at(run, grid, u, v):

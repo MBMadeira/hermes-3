@@ -13,6 +13,8 @@ Example, about 10 minutes on two cores:
 --probes (high density): fit the reciprocating probes of probes.py too.
 --power P: also fit the power through the outer boundary of the islands to P [MW]; a factor 2 counts as much as 48 points
 at the end of their error bars, times --power-weight squared.
+--separatrix n T: with --xpoint after the --, also fit n [1e19 m^-3] and T [eV] at the separatrix on the core side; 25% off counts as
+four points at the end of their error bars. n and T of --vary are then the values at the outer boundary, inside the confined plasma.
 --from: a directory with a restart file from a similar case, with the drift unless --no-drift.
 Everything after -- goes to make_case.py as it is.
 
@@ -29,16 +31,18 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from netCDF4 import Dataset
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import probes
+from join_halves import join
 from measured import MEASURED, R_BEAM, inside
-from model import on_beam, power
+from model import on_beam, power, separatrix
 
 here = os.path.dirname(os.path.abspath(__file__))
 SHOW = [2.05, 3, 4, 4.8, 5.45, 6.1, 7, 7.65]
 # Smallest and largest value, width of the prior in the logarithm, and step for the slope
 LIMITS = {
-    "n": (0.05, 20, 0.2, 0.12), "T": (10, 400, 0.15, 0.12), "D-centre": (0.003, 3, 1.5, 0.4), "D": (0.02, 30, 1.5, 0.4),
-    "chi-centre": (0.002, 5, 1.5, 0.4), "chi": (0.02, 30, 1.5, 0.4), "shadow-length": (25, 400, 0.7, 0.4),
+    "n": (0.05, 20, 0.2, 0.12), "T": (10, 400, 0.15, 0.12), "D-centre": (0.003, 3, 1.5, 0.4), "D": (0.005, 30, 1.5, 0.4),
+    "chi-centre": (0.002, 5, 1.5, 0.4), "chi": (0.005, 30, 1.5, 0.4), "shadow-length": (25, 400, 0.7, 0.4),
     "carbon": (3e-4, 0.1, 1.0, 0.4), "steepness": (0.5, 6, 0.5, 0.3),
     "carbon-centre": (3e-4, 0.3, 1.0, 0.4), "gas": (1e-3, 3, 1.5, 0.4), "drift": (0.02, 1, 2.0, 0.4),
     "exb-fraction": (3e-3, 1, 1.5, 0.4), "secondary-yield": (0.05, 1, 1.0, 0.4), "shadow-recycling": (0.02, 0.98, 1.0, 0.2)}
@@ -55,6 +59,7 @@ p.add_argument("--no-drift", action="store_true")
 p.add_argument("--probes", action="store_true")
 p.add_argument("--power", type=float)
 p.add_argument("--power-weight", type=float, default=1.0)
+p.add_argument("--separatrix", type=float, nargs=2)
 p.add_argument("--iterations", type=int, default=8)
 p.add_argument("--jobs", type=int, default=2)
 p.add_argument("--limit", type=float, default=700, help="longest time for one run [s]")
@@ -64,6 +69,9 @@ hermes, origin = os.path.abspath(o.hermes), os.path.abspath(o.origin)
 os.makedirs(o.out, exist_ok=True)
 os.chdir(o.out)
 kind, other = ("recycling", "exb") if o.no_drift else ("exb", "recycling")
+xpoint = "--xpoint" in fixed  # On two processors
+if o.separatrix and not xpoint:
+    p.error("--separatrix needs --xpoint")
 start = dict((k, float(v)) for k, v in (s.split("=") for s in o.vary))
 if "n" not in start or "T" not in start:
     p.error("--vary needs n and T")
@@ -108,7 +116,10 @@ def residual(name, x, previous):
                     "--neutrals", "leave", *options, *fixed, "--name", name], check=True, stdout=subprocess.DEVNULL)
     shutil.rmtree(f"{name}-{other}")
     d = f"{name}-{kind}"
-    shutil.copy(f"{previous}/BOUT.restart.0.nc", d)
+    if xpoint:
+        subprocess.run([sys.executable, f"{here}/../xpoint_restart.py", previous, d, "keep"], check=True, stdout=subprocess.DEVNULL)
+    else:
+        shutil.copy(f"{previous}/BOUT.restart.0.nc", d)
     t = open(f"{d}/BOUT.inp").read()  # 20 ms, and no small first steps
     t = re.sub(r"(?m)^nout = .*\ntimestep = .*", "nout = 4\ntimestep = 1.2e6", t, count=1)
     t = t.replace("timestep = 0.1\n", "timestep = 100\n")
@@ -116,12 +127,14 @@ def residual(name, x, previous):
     note = ""
     with open(f"{d}.log", "w") as log:
         try:
-            run = subprocess.run([hermes, "-d", d, "restart", "input:error_on_unused_options=false"], stdout=log,
+            run = subprocess.run([*(["mpirun", "-np", "2"] if xpoint else []), hermes, "-d", d, "restart", "input:error_on_unused_options=false"], stdout=log,
                                  stderr=subprocess.STDOUT, timeout=o.limit)
             note = "FAILED" if run.returncode else ""
         except subprocess.TimeoutExpired:
             note = "NOT FINISHED"
     try:
+        if xpoint:
+            d = join(d)
         T, n = on_beam(d, f"{d}/grid.nc")
         with Dataset(f"{d}/BOUT.dmp.0.nc") as D:
             D.set_auto_mask(False)
@@ -134,12 +147,16 @@ def residual(name, x, previous):
     heat = power(d)
     if o.power:
         extra = np.r_[extra, o.power_weight * np.log(max(heat[0], 1e-3) / o.power)]
+    edge = separatrix(d) if xpoint else None
+    if o.separatrix:
+        extra = np.r_[extra, 0.2 * np.log(np.array(edge) / [10 * o.separatrix[0], o.separatrix[1]]) / 0.25]
     r = np.r_[misfit("Te", T), misfit("n", n), extra, (x - x0) / width * 0.075 * np.sqrt(20 / len(x))]
     rms = [np.sqrt(np.mean(np.log(m / MEASURED[o.density][q][0]) ** 2)) for q, m in (("Te", T), ("n", n))]
     print(name, " ".join(f"{k} {v:.4g}" for k, v in value.items()), "| Te", np.interp(SHOW, R_BEAM, T).round(0), "n",
           np.interp(SHOW, R_BEAM, n).round(2), f"| rms {rms[0]:.3f} {rms[1]:.3f} | in the error bars",
           "%d of %d, %d of %d" % (*inside(o.density, "Te", T), *inside(o.density, "n", n)),
-          *([f"| probes {np.dot(extra, extra):.3f}"] if o.probes else []), "| power %.2f MW, to the targets %.2f" % heat, f"| cost {r @ r:.4f} | {time.time() - begin:.0f} s, last change {100 * change:.1f}%", note, flush=True)
+          *([f"| probes {np.dot(extra, extra):.3f}"] if o.probes else []), "| power %.2f MW, to the targets %.2f" % heat,
+          *(["| separatrix %.2f %.0f" % tuple(edge)] if xpoint else []), f"| cost {r @ r:.4f} | {time.time() - begin:.0f} s, last change {100 * change:.1f}%", note, flush=True)
     return r
 
 

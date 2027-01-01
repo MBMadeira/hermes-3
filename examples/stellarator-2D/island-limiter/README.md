@@ -5,7 +5,7 @@ two dimensions: radius from the island O-point (x) and angle around it (y), with
 symmetry along the O-point line. The island is treated like a tokamak with a
 large limiter: closed surfaces around the O-point, open ones ending on a target.
 For the W7-X cases the target is either a flat plate across the wall side of the island,
-with nothing behind it, or a loss of plasma behind a line (see Target).
+with nothing behind it, or a loss of plasma behind a line (see Target). With `--xpoint` the grid also has the plasma on both sides of the separatrix.
 Plasma enters through the outer boundary, on the core-facing half: either
 from a source next to it, or from a density and temperature set outside it.
 
@@ -17,38 +17,38 @@ from a source next to it, or from a density and temperature set outside it.
 | `exb/` | The same with the ExB drift of a self-consistent potential |
 | `add_potential.py` | Prepares the restart file for `exb`: the potential that balances the currents |
 | `refine_restart.py` | Interpolates a restart file to a finer grid |
+| `xpoint_restart.py`, `join_halves.py` | For runs that go through the separatrix (`--xpoint`): start from another run; output as if from one processor, for the scripts in `helium-beam/` |
 | `carbon_rate.py` | Cooling rate of carbon that is lost before it reaches ionisation equilibrium, for `make_case.py --carbon-ntau` |
-| `helium-beam/` | Field line tracing (`w7x.py`) to the real targets (`walls.py`), the shadow of the targets in the coordinates of the model (`target_view.py`), what the helium beam sees (`beam_view.py`), its measured profiles with error bars (`measured.py`), fit of the model to them (`fit_profiles.py`), figure (`plot_profiles.py`). The same for the reciprocating probes: `probe_view.py`, `probes.py`, `plot_probes.py`, and for the probes in the targets: `divertor_view.py`, `divertor_probes.py` |
+| `helium-beam/` | Field line tracing (`w7x.py`) to the real targets (`walls.py`), the shadow of the targets in the coordinates of the model (`target_view.py`, and `outside_view.py` outside of the separatrix), what the helium beam sees (`beam_view.py`), its measured profiles with error bars (`measured.py`), fit of the model to them (`fit_profiles.py`), figure (`plot_profiles.py`). The same for the reciprocating probes: `probe_view.py`, `probes.py`, `plot_probes.py`, and for the probes in the targets: `divertor_view.py`, `divertor_probes.py` |
 | `field_line_check.py` | Test of the plasma at the targets that `target_shadow` calculates, against solutions along a field line |
 | `flux-tube/` | Turbulence: grid (`flux_tube.py`, and `w7x_128x36.nc` made with it), input, perturbation (`seed.py`), job script (`job.sh`), modules and build for Raven (`raven_modules.sh`, `raven_build.sh`), analysis (`fluctuations.py`) |
 | `island_metric.py` | Test of metric components averaged along traced field lines, against exact values (not used by the grid) |
 
 ## Running
 
-Standard, fitted to the helium beam without drift (see below). Low density:
+Standard, through the separatrix and with the real targets, fitted to the helium beam without drift (see below). On two processors, one for each half of the island:
 
-    python3 make_case.py standard --density low --field reversed --target traced --neutrals leave --two-point --secondary-yield 0.2 --core 0.194 97.6 --D-centre 0.0188 --D 0.77 --chi-centre 0.025 --chi 1.9 --carbon 0.0133 --carbon-centre 0.129 --carbon-ntau 2e15 --gas 0.02
-    hermes-3 -d standard-lowdens-recycling
+    python3 make_case.py standard --density low --field reversed --target traced --neutrals leave --two-point --secondary-yield 0.2 --xpoint 1.3 --finest 0.015 --nx 38 --core 0.223 111 --D-centre 0.0566 --D 1.03 --chi-centre 0.02 --chi 2.29 --steepness 1.38 --carbon 0.0133 --carbon-centre 0.0625 --carbon-ntau 2e15 --gas 0.02
+    mpirun -np 2 hermes-3 -d standard-lowdens-recycling
+    python3 join_halves.py standard-lowdens-recycling
 
-Medium and high density:
+The options from `--core` on for the other cases (`--carbon-ntau 1.6e16` at medium density, no carbon and no `--gas` at high):
 
-    python3 make_case.py standard --density medium --field reversed --target traced --neutrals leave --two-point --secondary-yield 0.2 --core 1.71 81.7 --D-centre 0.0224 --D 0.321 --chi-centre 0.0329 --chi 0.087 --carbon 0.00116 --carbon-centre 0.0023 --carbon-ntau 1.6e16 --shadow-recycling 0.063
-    python3 make_case.py standard --density high --field reversed --target traced --neutrals leave --two-point --secondary-yield 0.2 --core 5.12 26.0 --D-centre 0.049 --D 0.179 --chi-centre 0.053 --chi 1.15 --shadow-recycling 0.046
-
-**With the full drift**, give the plasma outside the wall side of the island too (`--wall n T`, see "The wall side" below). Low density: the command above with `--wall 0.05 35`, then
-
-    hermes-3 -d standard-lowdens-recycling
-    python3 add_potential.py standard-lowdens-recycling/BOUT.restart.0.nc standard-lowdens-exb/grid.nc standard-lowdens-exb/BOUT.restart.0.nc 1e-5
-    hermes-3 -d standard-lowdens-exb restart
-
-and the fitted case from the restart file of this one. Medium density: the same with `--wall 0.4 17`. At high density `--wall 0.35 12` stalls from there: start with zero gradient (no `--wall`) and
-go on with `--wall 1.2 18`, `0.7 15` and `0.35 12`, 1-2 minutes each. In general the solver copes with changes of 10-20% and with a wall plasma thinner than the plasma next to it. Fitted:
-
-| | Options (the others as above) |
+| | Options |
 |---|---|
-| Low | `--core 0.195 83.8 --wall 0.05 35 --D-centre 0.055 --D 2.66 --chi-centre 0.0274 --chi 2.98 --steepness 1.77 --carbon-centre 0.115` |
-| Medium | `--core 2.78 38.7 --wall 0.4 17 --D-centre 0.057 --D 0.067 --chi-centre 0.0024 --chi 0.024 --steepness 6 --carbon 0.001 --carbon-centre 0.0003 --shadow-recycling 0.023` |
-| High | `--core 6.57 23.4 --wall 0.35 12 --D-centre 0.197 --D 0.32 --chi-centre 0.0234 --chi 0.2 --steepness 2.44 --shadow-recycling 0.098` |
+| Medium | `--core 2.15 64.6 --D-centre 0.0123 --D 0.341 --chi-centre 0.0111 --chi 0.245 --steepness 0.89 --carbon 0.00116 --carbon-centre 0.00108 --shadow-recycling 0.0335` |
+| High | `--core 7.94 32.7 --D-centre 0.0772 --D 0.163 --chi-centre 0.0472 --chi 0.709 --steepness 1.24 --shadow-recycling 0.094` |
+| Low, power too | `--core 0.244 105 --D-centre 0.102 --D 1.77 --chi-centre 0.0316 --chi 16.9 --steepness 3.61 --carbon 0.0133 --carbon-centre 0.0159` |
+| Medium, power too | `--core 1.54 113 --D-centre 0.0366 --D 4.37 --chi-centre 0.0252 --chi 0.188 --steepness 3.75 --carbon 0.00116 --carbon-centre 0.00106 --shadow-recycling 0.0893` |
+| High, power too | `--core 10.3 41.1 --D-centre 0.0944 --D 0.236 --chi-centre 0.104 --chi 9.18 --steepness 6 --shadow-recycling 0.0221` |
+
+With the full drift, from the run without (`1e-5`: `sigma_perp` in the input):
+
+    python3 xpoint_restart.py standard-lowdens-recycling standard-lowdens-exb 1e-5
+    mpirun -np 2 hermes-3 -d standard-lowdens-exb restart
+
+`--finest 0.004` also works without drift; with it the solver stalls. Without `--xpoint` the grid ends at 97% of the radius, on one processor: `--core` is then the plasma at the separatrix and `--wall` the plasma behind the
+island, and the commands that `make_case.py` prints use `add_potential.py`.
 
 `make_case.py` always makes both cases, without (`-recycling`) and with drift (`-exb`). `--drift f` multiplies the ExB velocity. Only f = 1, the default, is self-consistent; it is not used below.
 
@@ -113,6 +113,15 @@ with plasma on both faces. It is far from W7-X.
 `--neutrals leave`: neutrals that reach the outer boundary are lost. The ionisation
 length is about 7 cm at high and 50 cm at low density (estimates), against an island half
 width of 5 cm. This replaces a recycling coefficient fitted to the density.
+
+## Through the separatrix
+
+With `--xpoint R` the grid does not end at the separatrix. It goes on to R times the radius of the island, 1.2 cm further at the O-point and 3 cm at the X-points for R = 1.3, on both sides: the confined plasma on the core side, and on the wall side
+the region between the islands and the targets. x is still the flux H, and y runs along the lines H = const from one X-point to the next. At an X-point the next island begins, which is the same as this one. So outside of the separatrix each half is periodic by itself,
+while inside y goes around the O-point (`mesh:type = island`, `include/island_mesh.hxx`). Density and temperature are set 1.2 cm inside the last closed surface. Their values at the separatrix, and the power that crosses it, are results.
+
+`helium-beam/outside_view.py` follows the field lines outside of the separatrix on the wall side to the real targets, in 15 planes. Near the X-points they are 100-300 m long, near the middle of the island 6-15 m. Inside, near the separatrix, they are 400-1000 m long.
+
 
 ## Plasma outside the island
 
@@ -187,51 +196,41 @@ before was a guess.
 Te [eV] and n [1e18 m^-3] along the real beam at r - r_sep = 2, 3, 4, 4.8 cm (core side) | 6.1, 7, 7.65 cm
 (wall side); rms of ln(model/measured) in Te and n; number of measured points for which the model is inside the
 error bars. Measured: Fig. 3 of [1], read by eye, programs 20230117.51-52, .63-66 and .69-70. The error bars do not
-include the systematic error of the atomic data, more than 30% [1]. 32 x 64 cells.
+include the systematic error of the atomic data, more than 30% [1]. 38 x 64 cells, `--xpoint 1.3`.
 
 These programs had **reversed field**: 20230117.67 is given as such in [4], and 20230117.65 in the paper on the x-ray spectrometer (OSTI 3376658). [1] does not say it. The beam goes along the
 symmetry line of the model island, so its profiles are the same for both directions, to 0.3e18 m^-3.
 
-| | Te | n | rms | inside |
-|---|---|---|---|---|
-| **Low density** (0.7e19 m^-3, 1 MW), measured | 74, 56, 41, 31 \| 29, 44, 52 | 1.7, 1.5, 1.2, 1.1 \| 1.1, 0.9, 0.7 | | |
-| No drift | 72, 59, 45, 30 \| 27, 38, 45 | 1.7, 1.5, 1.2, 1.1 \| 1.0, 0.9, 0.6 | 0.10, 0.05 | 7 and 20 of 20 |
-| Full drift, zero gradient on the wall side | 82 to 71, flat | 1.6, 1.3, 0.9, 0.7 \| 0.6, 0.4, 0.3 | | 0 and 3 of 20 |
-| Full drift, plasma outside the wall side, fitted | 68, 60, 49, 30 \| 27, 45, 49 | 1.8, 1.5, 1.0, 0.8 \| 0.8, 0.7, 0.5 | 0.09, 0.25 | 10 and 11 of 20 |
-| **Medium density** (3e19 m^-3, 3 MW), measured | 36, 29, 23, 20 \| 25, 30, 31 | 10.5, 9.2, 7.4, 6.9 \| 7.5, 7.7, 7.2 | | |
-| No drift | 47, 34, 24, 20 \| 24, 26, 22 | 12.5, 9.9, 7.4, 6.5 \| 7.3, 7.2, 5.5 | 0.15, 0.09 | 10 and 15 of 20 |
-| Full drift, plasma outside the wall side, fitted | 34, 32, 28, 27 \| 28, 27, 22 | 16, 12, 8.7, 7.6 \| 7.8, 6.9, 5.0 | 0.19, 0.21 | 7 and 7 of 20 |
-| **High density** (6e19 m^-3, 4 MW), measured | 29, 26, 21, 18 \| 17, 17, 18 | 49, 32, 22, 20 \| 17, 19, 19 | | |
-| No drift | 24, 23, 21, 20 \| 17, 16, 14 | 36, 28, 21, 19 \| 19, 19, 14 | 0.12, 0.15 | 18 of 19 and 15 of 20 |
-| Full drift, plasma outside the wall side, fitted | 23, 23, 22, 22 \| 22, 21, 19 | 49, 38, 26, 19 \| 18, 13, 9 | 0.19, 0.26 | 11 of 19 and 12 of 20 |
-
-| Parameter | Low, no drift | Low, drift | Medium, no drift | Medium, drift | High, no drift | High, drift |
+| | Te | n | rms | inside | Separatrix, core side: n [1e18 m^-3], Te [eV] | Power in [MW] |
 |---|---|---|---|---|---|---|
-| Edge n [m^-3], T [eV] | 1.9e18, 98 | 2.0e18, 84 | 1.7e19, 82 | 2.8e19, 39 | 5.1e19, 26 | 6.6e19, 23 |
-| Outside the wall side | - | 5e17, 35 (assumed) | - | 4e18, 17 (probe) | - | 3.5e18, 12 (probe) |
-| D, O-point to separatrix [m^2/s] | 0.019 to 0.77 | 0.055 to 2.7 | 0.022 to 0.32 | 0.057 to 0.067 | 0.049 to 0.18 | 0.20 to 0.32 |
-| chi [m^2/s] | 0.025 to 1.9 | 0.027 to 3.0 | 0.033 to 0.087 | 0.002 to 0.024 | 0.053 to 1.15 | 0.023 to 0.20 |
-| Steepness | 1 | 1.8 | 1 | 6 (limit) | 1 | 2.4 |
-| Carbon, O-point and elsewhere | 13%, 1.3% | 12%, 1.3% | 0.2%, 0.1% | 0.03%, 0.1% | none | none |
-| Recycling in the shadow | 0.95 (not fitted) | 0.95 (not fitted) | 0.06 | 0.02 | 0.05 | 0.10 |
-| Power in / to the targets, all islands [MW] | 0.18 / 0.13 | 0.14 / 0.12 | 0.46 / 0.27 | 0.16 / 0.14 | 0.39 / 0.22 | 0.18 / 0.14 |
+| **Low density** (0.7e19 m^-3, 1 MW), measured | 74, 56, 41, 31 \| 29, 44, 52 | 1.7, 1.5, 1.2, 1.1 \| 1.1, 0.9, 0.7 | | | 2.4 [1]; 50-120 [6] | 0.5-1 |
+| No drift | 71, 58, 43, 29 \| 27, 38, 45 | 1.7, 1.5, 1.2, 1.1 \| 1.0, 0.9, 0.6 | 0.09, 0.05 | 10 of 20, 20 of 20 | 1.9, 95 | 0.36 |
+| No drift, power fitted | 88, 67, 41, 30 \| 29, 36, 47 | 1.9, 1.4, 1.1, 1.0 \| 1.0, 1.0, 0.8 | 0.14, 0.08 | 3 of 20, 18 of 20 | 2.2, 100 | 0.62 |
+| **Medium density** (3e19 m^-3, 3 MW), measured | 36, 29, 23, 20 \| 25, 30, 31 | 10.5, 9.2, 7.4, 6.9 \| 7.5, 7.7, 7.2 | | | 9-10 [1]; 50-120 [6], 30-100 [7] | 1.5-3 |
+| No drift | 39, 31, 24, 20 \| 26, 28, 22 | 12.5, 10.0, 7.7, 6.6 \| 7.1, 6.9, 5.2 | 0.11, 0.11 | 12 of 20, 13 of 20 | 16.5, 56 | 0.66 |
+| No drift, power fitted | 56, 37, 24, 21 \| 25, 27, 23 | 14.1, 11.2, 7.6, 6.8 \| 7.5, 7.4, 5.6 | 0.19, 0.14 | 9 of 20, 13 of 20 | 14.2, 102 | 1.99 |
+| Full drift, parameters of the first | 55, 50, 43, 42 \| 43, 42, 38 | 14.2, 10.7, 6.4, 5.8 \| 6.2, 5.9, 4.0 | 0.55, 0.24 | 0 of 20, 7 of 20 | 16.2, 57 | 0.59 |
+| Full drift, parameters of the second | 93, 87, 84, 80 \| 79, 85, 82 | 11.4, 5.7, 1.8, 1.9 \| 1.9, 1.9, 2.0 | 1.17, 1.18 | 0 of 20, 3 of 20 | 13.9, 100 | 2.73 |
+| **High density** (6e19 m^-3, 4 MW), measured | 29, 26, 21, 18 \| 17, 17, 18 | 49, 32, 22, 20 \| 17, 19, 19 | | | | 2-4 |
+| No drift | 27, 24, 21, 20 \| 18, 17, 15 | 35, 27, 21, 19 \| 20, 19, 15 | 0.08, 0.15 | 19 of 19, 14 of 20 | 56, 31 | 0.97 |
+| No drift, power fitted | 37, 31, 26, 24 \| 26, 25, 21 | 44, 32, 25, 23 \| 22, 21, 18 | 0.31, 0.16 | 2 of 19, 11 of 20 | 77, 40 | 2.64 |
+| Full drift, parameters of the first | 31, 30, 29, 27 \| 26, 23, 19 | 52, 44, 35, 29 \| 24, 18, 11 | 0.31, 0.34 | 5 of 19, 3 of 20 | 56, 31 | 0.78 |
 
-The cases without drift were run from scratch with the commands above. Those with drift are steady (followed for 42 ms, last change below 0.6%) and were started as described there. The fits use the beam only.
+"Power in": the measured range is the heating power minus up to half of it for radiation [1]. Te of [6] is from Thomson scattering just inside the last closed surface, in low iota, with little dependence on density and power; [7] gives 30-100 eV
+for standard at 4.7 MW. n of [1] is what EMC3-Eirene needed. The cases without drift were run from scratch with the commands above, 4-5 minutes each, and are steady. Those with drift were followed until the last output
+changed by less than 0.5%, the one with the power only to 7%.
 
-**Without drift the model fits all three densities**, without a free number for the geometry, including the hollow Te at low and medium density. D is of the order of what the reciprocating probe measures from the fluctuations: 0.02-0.1 m^2/s, up to
-0.3 at the edge of the shadow, the same at all densities ([5], Fig. 10, forward field). Only at low density it is larger at the separatrix (0.8).
+**Without drift the model fits the beam at all three densities**, and with more transport at the separatrix the power at the same time. At low density the values at the separatrix are then as measured. At medium density n there is 40-60% above that of [1], and at high density above the line average, which is not credible.
+The fitted transport at the separatrix is then large: chi = 17 m^2/s (low), D = 4.4 (medium), chi = 9 (high), falling to 0.02-0.1 at the O-point, most of it in the last 1-2 cm. See Power.
 
-**With the full drift the plasma outside the wall side of the island decides.** With zero gradients there Te is flat at low density (70-80 eV), whatever the transport: D from 1.2 to 6.5 m^2/s at the separatrix, chi 2 to 6.
-With a thin and colder plasma outside, the dip in Te is there and the fit in Te is as good as without drift. n around the O-point is then 25% too low.
+**With the full drift it does not**, and its effect is too strong. These cases are not refitted. With the same parameters Te at the O-point goes from 22 to 42 eV at medium density. With the transport that fits the power Te is 80 eV everywhere. High density changes least, but n falls too slowly from the core side and too fast on the wall side. At low density the
+solver stalls with these parameters. There a steady case with drift exists only on the grid that ends at the separatrix (`--wall 0.05 35`, without `--xpoint`): `--core 0.195 83.8 --D-centre 0.055 --D 2.66 --chi-centre 0.0274 --chi 2.98 --steepness 1.77 --carbon 0.0133 --carbon-centre 0.115`, with
+Te 67, 59, 48, 30 | 28, 44, 48 and n 1.8, 1.5, 1.1, 0.8 | 0.7, 0.7, 0.5; 10 and 11 of 20 points. The plasma behind the island is an assumption there.
 
-## The wall side
-
-Until January 1, 2027 density and temperature had zero gradient on the wall-facing half of the outer boundary: no plasma was lost across it. In W7-X the field lines behind the island are short and the plasma there is thin. `--wall n T` sets it. At high density the reciprocating
-probes [4] have 2.3-5e18 m^-3 and 11-13 eV at 90% of the radius on the wall side; 3.5e18 m^-3 and 12 eV are used. At medium density 4e18 m^-3 and 17 eV are from probe [2]. **At low density there is no measurement**: 5e17 m^-3 and 35 eV are an assumption
-(the last point of the beam, at the edge of the shadow, has 7e17 m^-3 and 52 eV). It matters: with 7e17 m^-3 and 50 eV and nothing else changed, Te at the O-point falls from 27 to 15 eV.
-
-**A false source, in all results with drift before that.** The ExB flow through the wall-facing half brought in plasma with the density next to the boundary, as from an endless reservoir. At high density this was half or more of all the power (166 of 194 kW in the case called "fitted"), so those
-results, and their ratios at the divertor probes, were not valid. At low density it was small (6 kW). Without `--wall` the flow now brings in only what it carried out (`outer_reservoir`).
+The plasma crosses the island, from one X-point to the other, because phi falls nearly all the way, from 235 V at the last closed surface to 40-110 V behind the island (medium density). Measurements say that it does not: gas puff imaging sees the flow change its direction twice between the last closed
+surface and the O-point (at 8e19 m^-2) [5]. Near the last closed surface E_r itself is not too large: in the model up to 4 kV/m at medium and 1 kV/m at high density, on the beam; Doppler reflectometry has 9-10 kV/m in the scrape-off layer at 4.5 MW [8], and [1] estimates 6 to 1 kV/m from low to high density. What is too large is the drop across
+the rest of the island. The likely reason is that the plasma on the wall side is too thin and cold: at high density the reciprocating probes have 18-28 eV out to 70% of the radius behind the edge of the shadow, the model 5-12 eV. More recycling there (up to 0.9), D and chi of 1 m^2/s in the shadow, and friction and viscosity that act on
+the diamagnetic flow of the ions too were tried at medium density. Each changed little.
 
 What made the difference, in the order of importance:
 
@@ -244,37 +243,33 @@ What made the difference, in the order of importance:
 2. **Heat sinks near the O-point** at low density. Without them Te there stays at 33-35 eV. Carbon that is lost after a few
    milliseconds radiates 10 to 20 times more at 25-75 eV than in ionisation equilibrium (`carbon_rate.py`). A higher
    carbon concentration at the O-point, where the flow stagnates, is an **assumption** here.
-3. **The plasma outside the wall side**, with drift (above).
-4. **Where the shadow begins** and how long the lines in it are (`--target traced` above).
+3. **Where the shadow begins** and how long the lines in it are (`--target traced` above).
 
 What the comparison does not say:
 
-- The fits have 7 to 9 free numbers. Several combinations are nearly as good: they show what is possible. At medium density with drift chi is ten times smaller than D or less, and the steepness is at the limit of the fit: not credible as physics. At high density with drift the edge density, 6.6e19 m^-3, is above the line average of the plasma.
-- With drift at medium density the dip in Te is almost gone (27 eV at the O-point, measured 20), and the density at 2 cm is 50% too high.
+- The fits have 7 to 9 free numbers. Several combinations are nearly as good: they show what is possible.
 - The profile between 4.8 and 6.1 cm is interpolated across the hole at the O-point.
 
 ## Power
 
-The power that enters the islands is the diffusive and conductive flow through the outer boundary plus the net ExB flow (`power()` in `helium-beam/model.py`; the difference to what reaches the targets is ionisation, charge exchange, radiation and the work of the
-pressure on the flow). An independent balance over the volume closes within 1%. Earlier versions of this page gave only the power to the targets and compared it with the heating.
+The power into the islands is the diffusive and conductive flow through the outer boundary on the core side (`power()` in `helium-beam/model.py`; the ExB flow does not cross it). Heating was 1, 3 and 4 MW, and less than half of it was radiated [1].
 
-Heating was 1, 3 and 4 MW, and less than half of it was radiated [1], so at least 0.5, 1.5 and 2 MW cross the separatrix. **The model has 0.14-0.46 MW.** Two reasons:
+Until January 1, 2027 the grid ended at 97% of the radius, and the islands were 25% too small (below). The model then took only 0.14-0.46 MW, and more only with a separatrix that was much too hot or dense. Now 0.36, 0.66 and 0.97 MW enter at low, medium and high density
+with the transport that fits the beam, and the power can be raised further by more transport at the separatrix. The rest goes **through the region of the X-points**:
 
-- **The sink.** Without drift, plasma leaves the island along field lines with a pitch of 0.0024. At the sound speed they carry 0.2 (low), 0.4 (medium) and 1.4 MW (high density) with the measured profiles, continued to the separatrix. At low density chi
-  10 times and D 5 times larger leave the power at 0.2 MW and only make the profiles flat. 10 to 40 times more transport in the shadow changes it from 0.39 to 0.40-0.45 MW (high density).
-- **The first 2 cm from the separatrix**, where the beam does not measure. `fit_profiles.py --power P` fits the power too. Without drift it reaches the target only with a steep layer there:
+| Without drift | Medium, beam only | Medium, beam and power |
+|---|---|---|
+| Power in [MW] | 0.66 | 1.99 |
+| - through the separatrix within 23 degrees of the X-points, from the core side | 0.15 | 1.15 |
+| - out of the island through the separatrix on the wall side | 0.15 | 1.32 |
+| To the targets, from inside the separatrix | 0.19 | 0.27 |
+| To the targets from outside, and out of the grid on the wall side | 0.13 | 1.29 |
 
-  | Without drift, power fitted | Edge n [m^-3], T [eV] | Te | n | inside | Power in / to the targets [MW] |
-  |---|---|---|---|---|---|
-  | Low | 2.7e18, 283 | 103, 57, 38, 32 \| 32, 36, 39 | 1.8, 1.4, 1.1, 1.1 \| 0.9, 0.9, 0.7 | 3 and 20 of 20 | 0.74 / 0.55 |
-  | Medium | 3.2e19, 198 | 63, 38, 23, 19 \| 25, 29, 24 | 15, 9, 6.5, 6.0 \| 7.4, 7.7, 6.8 | 11 and 15 of 20 | 2.24 / 1.39 |
-  | High | 1.8e20, 42 | 41, 41, 39, 36 \| 32, 28, 22 | 48, 27, 17, 15 \| 22, 23, 19 | 0 of 19 and 11 of 20 | 2.53 / 1.48 |
+The difference is ionisation, charge exchange and radiation. At the X-points the two sides of the island touch, so heat gets across in a few mm to the long lines on the wall side. What flows along the field around the island is limited by the pitch (0.0024) and hardly changes.
+In the grid up to 1.3 times the radius 0.84 of the 1.99 MW leave through its outer boundary on the wall side, where the plasma is set to nearly nothing. With a grid up to 1.6 times the radius this is 0.32 MW and the total 1.76 MW. With 128 cells in angle and half as wide cells at the separatrix the total is 1.90 MW, and 1.13 MW near the X-points.
 
-  The edge is then not credible: at medium density its density is above the line average of the whole plasma (3e19 m^-3), at high density three times above it, and 283 eV is 2.5 times what the beam extrapolates to. So the missing power does not go through the part of the island that the beam
-  sees. What is left is a thin layer at the separatrix (the outermost 3% of the island is not in the grid) or a way around the islands, neither of which the model has.
-
-With the full drift the ExB flow (1-4 km/s) is faster than the flow along the field lines, so it could carry more. At low density, with zero gradient on the wall side, 3.5 times more D and 2 times more chi raised the power from 0.16 to 0.23 MW, with flat Te.
-Raising the edge temperature of the fitted case to 105 or 140 eV stalled the solver: no result with the power fitted and the full drift.
+What carries the heat across the X-points is not answered: 4-17 m^2/s is far above the 0.02-0.3 m^2/s that the reciprocating probe finds from the fluctuations [5]. In the model the ExB flow goes in and out of the islands there with 1-1.5 MW in each direction.
+With the power fitted at low and high density, 0.21 of 0.62 and 1.01 of 2.64 MW cross near the X-points.
 
 ## Comparison with the reciprocating probes and gas puff imaging
 
@@ -296,6 +291,8 @@ those of the ideal coils. The correction of iota takes up half of that and the p
   | Model, medium density (4e19 m^-2), full drift, fitted | 0.65 | 4.0 |
   | Model, high density (8e19 m^-2), full drift, fitted | 0.60 | 1.0 |
 
+  These are from the grid that ends at the separatrix, before the area was corrected. With `--xpoint` and the full drift (parameters of the fit without drift): 0.5-0.6 at the edge of the shadow and 1.8-2.2 at the strike line at medium and high density, so still on the wrong side.
+
   Without drift it is 1. At the edge of the shadow only the low density case is on the right side, and there half as strong as measured at 2.7e19 m^-2. At the strike line only high density agrees. [5] finds E_r mostly positive, so that in reversed field the plasma flows from
   the upper to the lower side. The model has this near the symmetry line at all densities, and on the whole wall side at low density. At medium and high density it has a hole in phi and n next to the shadow in the upper half, at 35-45% of the radius, and around it
   the plasma flows the other way. The probes are not part of the fits.
@@ -304,16 +301,22 @@ those of the ideal coils. The correction of iota takes up half of that and the p
 
 4. Killer et al., Nucl. Fusion 65 (2025) 056026, Figs 9 and 11 (`probes.py`: read from the figure)
 5. Killer et al., Nucl. Fusion 66 (2026) 056031, Figs 6 and 8-10
+6. Kriete et al., Nucl. Fusion 63 (2023) 026022
+7. Bold et al., arXiv:2407.12072
+8. Carralero et al., arXiv:2210.02134
 
 `helium-beam/fit_profiles.py` makes the fits, `helium-beam/plot_profiles.py` the figure.
 
 What was wrong before January 1, 2027, in all results with this model:
 
+- **The island was 25% too small** with `--target traced`. The half width of 4.0 cm is right, but the distance between the X-points was 0.82 instead of 1.07 m (`rs` in `make_grid.py`). The area inside each surface is now within 6% of that of the traced ones. The plasma turned around
+  the O-point 30% too fast with the drift: the time of a turn has to be B dA/dphi. The power and the loss to the targets were too small by the same factor.
+
 - The viscosity was 1 m^2/s whatever D was. Near the O-point it held pressure differences of
   a factor 2 and more along the field.
 - With the drift, plasma that crossed the small hole at the O-point came out with the density
   of the other side (`inner_axis` in `binormal_exb_drift`): a jump by a factor 3-4 there.
-- With the drift, plasma flowed in from behind the island (`outer_reservoir`, see "The wall side").
+- With the drift, without `--wall`, the ExB flow through the wall-facing boundary brought in plasma as from an endless reservoir: at high density 166 of 194 kW. Now it brings in only what it carried out (`outer_reservoir`).
 - With the drift, phi had zero gradient all along the outer boundary (`outer_equipotential` in
   `current_balance`). `make_case.py` of commit 786c7f1 still did not set this option.
 - With the drift, the perpendicular conductivity was far too large (above).
@@ -371,7 +374,7 @@ it on the 2D grid only with `split_n0 = true` and with fluctuations that do not 
   the low density case at full drift strength with the plate.
 - With `--target shadow` or `traced` the flow to the target is a loss in the volume: there is no
   strike point or profile along the target, and no difference between places near and far from one.
-- The power is low, see Power. The outermost 3% of the island, next to the separatrix, is not in the grid.
+- Without `--xpoint` the outermost 3% of the island is not in the grid and the power is too low. With it, density and temperature are set close to the separatrix, and the islands of the chain are all the same.
 - The core side of the outer boundary is an equipotential at a floating value. The radial
   electric field of the confined plasma is not imposed. phi has zero gradient on the wall side, also with `--wall`.
 - The hole at the O-point (12% of the radius) mixes the plasma that crosses it. There is no
