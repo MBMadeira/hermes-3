@@ -1,6 +1,6 @@
 """Fit the island model to the helium beam profiles of Flom et al., arXiv:2312.01240.
 
-    python3 fit_profiles.py low|high --hermes path/to/hermes-3 --from run --vary name=start ...
+    python3 fit_profiles.py low|medium|high --hermes path/to/hermes-3 --from run --vary name=start ...
                             [--no-drift] [--iterations 8] [--jobs 2] [--out fit] [-- fixed options]
 
 Example, about 10 minutes on two cores:
@@ -11,6 +11,8 @@ Example, about 10 minutes on two cores:
 
 --vary: n [1e19 m^-3] and T [eV] at the separatrix, and any option of make_case.py in LIMITS below.
 --probes (high density): fit the reciprocating probes of probes.py too.
+--power P: also fit the power through the outer boundary of the islands to P [MW]; a factor 2 counts as much as 48 points
+at the end of their error bars, times --power-weight squared.
 --from: a directory with a restart file from a similar case, with the drift unless --no-drift.
 Everything after -- goes to make_case.py as it is.
 
@@ -29,13 +31,13 @@ from netCDF4 import Dataset
 
 import probes
 from measured import MEASURED, R_BEAM, inside
-from model import on_beam
+from model import on_beam, power
 
 here = os.path.dirname(os.path.abspath(__file__))
 SHOW = [2.05, 3, 4, 4.8, 5.45, 6.1, 7, 7.65]
 # Smallest and largest value, width of the prior in the logarithm, and step for the slope
 LIMITS = {
-    "n": (0.05, 6, 0.2, 0.12), "T": (10, 200, 0.15, 0.12), "D-centre": (0.003, 3, 1.5, 0.4), "D": (0.02, 30, 1.5, 0.4),
+    "n": (0.05, 20, 0.2, 0.12), "T": (10, 400, 0.15, 0.12), "D-centre": (0.003, 3, 1.5, 0.4), "D": (0.02, 30, 1.5, 0.4),
     "chi-centre": (0.002, 5, 1.5, 0.4), "chi": (0.02, 30, 1.5, 0.4), "shadow-length": (25, 400, 0.7, 0.4),
     "carbon": (3e-4, 0.1, 1.0, 0.4), "steepness": (0.5, 6, 0.5, 0.3),
     "carbon-centre": (3e-4, 0.3, 1.0, 0.4), "gas": (1e-3, 3, 1.5, 0.4), "drift": (0.02, 1, 2.0, 0.4),
@@ -51,6 +53,8 @@ p.add_argument("--from", dest="origin", required=True)
 p.add_argument("--vary", nargs="+", required=True)
 p.add_argument("--no-drift", action="store_true")
 p.add_argument("--probes", action="store_true")
+p.add_argument("--power", type=float)
+p.add_argument("--power-weight", type=float, default=1.0)
 p.add_argument("--iterations", type=int, default=8)
 p.add_argument("--jobs", type=int, default=2)
 p.add_argument("--limit", type=float, default=700, help="longest time for one run [s]")
@@ -127,12 +131,15 @@ def residual(name, x, previous):
         print(name, "no result:", error, flush=True)
         return None
     extra = probe_misfit(d, f"{d}/grid.nc") if o.probes else []
+    heat = power(d)
+    if o.power:
+        extra = np.r_[extra, o.power_weight * np.log(max(heat[0], 1e-3) / o.power)]
     r = np.r_[misfit("Te", T), misfit("n", n), extra, (x - x0) / width * 0.075 * np.sqrt(20 / len(x))]
     rms = [np.sqrt(np.mean(np.log(m / MEASURED[o.density][q][0]) ** 2)) for q, m in (("Te", T), ("n", n))]
     print(name, " ".join(f"{k} {v:.4g}" for k, v in value.items()), "| Te", np.interp(SHOW, R_BEAM, T).round(0), "n",
           np.interp(SHOW, R_BEAM, n).round(2), f"| rms {rms[0]:.3f} {rms[1]:.3f} | in the error bars",
           "%d of %d, %d of %d" % (*inside(o.density, "Te", T), *inside(o.density, "n", n)),
-          *([f"| probes {np.dot(extra, extra):.3f}"] if o.probes else []), f"| cost {r @ r:.4f} | {time.time() - begin:.0f} s, last change {100 * change:.1f}%", note, flush=True)
+          *([f"| probes {np.dot(extra, extra):.3f}"] if o.probes else []), "| power %.2f MW, to the targets %.2f" % heat, f"| cost {r @ r:.4f} | {time.time() - begin:.0f} s, last change {100 * change:.1f}%", note, flush=True)
     return r
 
 

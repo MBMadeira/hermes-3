@@ -37,6 +37,29 @@ def read(run):
         return last(D, "Pe") / last(D, "Nd+") * 100, last(D, "Nd+") * 10
 
 
+def power(run):
+    """Power through the outer boundary into all five islands, and to the targets [MW]. Diffusion and conduction of ions
+    and electrons from the saved flows, plus the net ExB flow"""
+    with Dataset(f"{run}/BOUT.dmp.0.nc") as D:
+        t = np.ma.filled(D["t_array"][:], np.nan)
+        k = np.where(np.abs(t) < 1e20)[0][-1]
+
+        def get(name):
+            v = D[name]
+            return np.ma.filled(v[k] if v.dimensions[0] == "t" else v[:], np.nan).squeeze()
+
+        def constant(name):
+            return float(np.ravel(D[name][...])[-1])
+
+        cells = (get("J") * get("dx") * get("dy"))[2:-2, 2:-2] * 2 * np.pi * constant("rho_s0") ** 3
+        unit = constant("Nnorm") * constant("Tnorm") * 1.602176634e-19 * constant("Omega_ci")
+        flow = -sum(get(f"ef{s}_tot_xlow")[-2, 2:-2].sum() * D[f"ef{s}_tot_xlow"].conversion for s in ("d+", "e"))
+        if "Ee_exb" in D.variables:
+            flow += ((get("Ed+_exb") + get("Ee_exb"))[2:-2, 2:-2] * cells).sum() * unit
+        targets = (get("shadow_energy_loss")[2:-2, 2:-2] * cells).sum() * unit
+    return 5e-6 * flow, 5e-6 * targets
+
+
 def at(run, grid, u, v):
     """Te [eV] and n [1e18 m^-3] at points (u, v) of the island"""
     _, sample = sampler(run, grid)

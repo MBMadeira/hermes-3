@@ -39,12 +39,12 @@ for row, d in zip(axes, rows):
             ax.plot(r, profile, color=colour, lw=2.2, label="%s (%d of %d points inside)" % (text, *measured.inside(d, q, points)))
             top = max(top, profile.max())
         ax.set(xlim=(0, 8.5), ylim=(0, 1.42 * top), ylabel=name)
-        ax.set_title({"low": "Low density", "high": "High density"}[d], loc="left", fontweight="bold", fontsize=10.5)
+        ax.set_title({"low": "Low density", "medium": "Medium density", "high": "High density"}[d], loc="left", fontweight="bold", fontsize=10.5)
         ax.axvline(5.45, ymax=0.74, color="#ccc", lw=0.8, zorder=0)
         ax.axvspan(7.63, 8.31, ymax=0.74, color="#eef4fc", zorder=-1, lw=0)  # beam_view.py
         ax.axvspan(8.31, 8.5, ymax=0.74, color="#444", lw=0)
         ax.text(5.4, 0.03 * top, "O-point", ha="right", fontsize=8.5, color="#777")
-        ax.text(7.97, 0.03 * top, "shadow", ha="center", fontsize=8.5, color="#777")
+        ax.text(7.97, 0.03 * top, "shadow", ha="center", fontsize=8, color="#777")
         ax.legend(frameon=False, fontsize=8.8, loc="upper right", ncols=1)
 for ax in axes[-1]:
     ax.set_xlabel("$r-r_{sep}$ [cm]")

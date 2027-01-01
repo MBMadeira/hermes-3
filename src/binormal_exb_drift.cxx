@@ -276,8 +276,16 @@ namespace {
 /// flow crosses. What comes out carries the average of what goes in, weighted with
 /// the flow, so that nothing is lost. The boundary value would be the plasma that is
 /// already on that side.
+///
+/// reservoir: 1 where the plasma outside of the outer boundary has the boundary value. 0 where
+/// there is no such plasma: what flows in there carries what flows out elsewhere at about the
+/// same potential (within 10% of its range), on the same streamline. In total nothing is gained or
+/// lost there. That value is `returned`, calculated only if update_returned: it ties cells together
+/// that are far from each other, so the solver needs it to be constant during a timestep.
+constexpr BoutReal streamline_width = 0.1; ///< Part of the range of phi on the boundary
 Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi,
-                          bool inner_axis) {
+                          bool inner_axis, const Field3D& reservoir, Field3D& returned,
+                          bool update_returned) {
   Mesh* mesh = f.getMesh();
   const Coordinates* coord = mesh->getCoordinates();
   const auto& J = coord->J();
@@ -333,11 +341,46 @@ Field3D boundaryExBSource(const Field3D& f, const Field3D& W, const Field3D& phi
       MPI_Allreduce(local, total, 2, MPI_DOUBLE, MPI_SUM, mesh->getYcomm(x));
       axis_value = (total[1] > 0.0) ? total[0] / total[1] : 0.0;
     }
+    if (outward > 0.0 and update_returned) {
+      returned = zeroFrom(f);
+      for (int z = 0; z < mesh->LocalNz; z++) {
+        auto at_face = [&](int y) { return 0.5 * (phi(x, y, z) + phi(xg, y, z)); };
+        BoutReal lowest = at_face(mesh->ystart), highest = lowest;
+        for (int y = mesh->ystart; y <= mesh->yend; y++) {
+          lowest = std::min(lowest, at_face(y));
+          highest = std::max(highest, at_face(y));
+        }
+        const BoutReal width = std::max(streamline_width * (highest - lowest), 1e-3);
+        BoutReal out = 0.0, in = 0.0;
+        for (int y = mesh->ystart; y <= mesh->yend; y++) {
+          const BoutReal v = radial_flow(x, xg, y, z);
+          if (v >= 0.0) {
+            out += v * f(x, y, z) * (1. - reservoir(x, y, z));
+            continue;
+          }
+          BoutReal sum = 0.0, weight = 1e-10;
+          for (int i = mesh->ystart; i <= mesh->yend; i++) {
+            const BoutReal w = std::max(radial_flow(x, xg, i, z), 0.0)
+                               * exp(-SQ((at_face(i) - at_face(y)) / width));
+            sum += w * f(x, i, z);
+            weight += w;
+          }
+          returned(x, y, z) = sum / weight;
+          in -= v * returned(x, y, z) * (1. - reservoir(x, y, z));
+        }
+        for (int y = mesh->ystart; y <= mesh->yend; y++) {
+          returned(x, y, z) *= std::max(out, 0.0) / std::max(in, 1e-10);
+        }
+      }
+    }
     for (int y = mesh->ystart; y <= mesh->yend; y++) {
       for (int z = 0; z < mesh->LocalNz; z++) {
         const BoutReal v = radial_flow(x, xg, y, z);
-        const BoutReal inflow_value =
-            axis ? axis_value : 0.5 * (f(x, y, z) + f(xg, y, z));
+        BoutReal inflow_value = axis ? axis_value : 0.5 * (f(x, y, z) + f(xg, y, z));
+        if (outward > 0.0 and returned.isAllocated()) {
+          inflow_value = reservoir(x, y, z) * inflow_value
+                         + (1. - reservoir(x, y, z)) * returned(x, y, z);
+        }
         const BoutReal value = (outward * v > 0.0) ? f(x, y, z) : inflow_value;
         result(x, y, z) -= outward * v * value / (J(x, y, z) * dx(x, y, z));
       }
@@ -389,6 +432,19 @@ BinormalExBDrift::BinormalExBDrift(std::string name, Options& alloptions,
           .doc("With vE_mode = potential: is the inner boundary a hole around an "
                "axis (O-point), which the ExB flow crosses?")
           .withDefault<bool>(false);
+  outer_streamlines = options.isSet("outer_reservoir");
+  if (outer_streamlines) {
+    setPermissions(readOnly("time"));
+  }
+  outer_reservoir =
+      options["outer_reservoir"]
+          .doc("With vE_mode = potential: 1 where the plasma outside of the outer radial "
+               "boundary has the boundary value; 0 where the ExB flow brings in what it "
+               "carries out elsewhere at the same potential")
+          .withDefault(Field3D(1.0));
+  if (outer_streamlines and BoutComm::size() > 1) {
+    throw BoutException("binormal_exb_drift: outer_reservoir needs one process");
+  }
   diagnose = options["diagnose"].doc("Output diagnostics?").withDefault<bool>(false);
 }
 
@@ -397,6 +453,14 @@ void BinormalExBDrift::transform_impl(GuardedOptions& state) {
     // v_E from the sheath potentials of the current state
     settings.update(state);
     abs_W = abs(settings.W);
+  }
+
+  bool update_returned = false;
+  if (outer_streamlines) {
+    // Once per timestep, from the state at its start
+    const BoutReal time = get<BoutReal>(state["time"]);
+    update_returned = returned.empty() or time != returned_time;
+    returned_time = time;
   }
 
   GuardedOptions allspecies = state["species"];
@@ -421,8 +485,9 @@ void BinormalExBDrift::transform_impl(GuardedOptions& state) {
       // Only the flow through the boundaries: the interior is in evolve_*
       const Field3D phi = getNoBoundary<Field3D>(state["fields"]["phi"]);
       if (is_ion and species.isSet("density")) {
-        const Field3D S = boundaryExBSource(GET_VALUE(Field3D, species["density"]),
-                                            settings.W, phi, inner_axis);
+        const Field3D S = boundaryExBSource(
+            GET_VALUE(Field3D, species["density"]), settings.W, phi, inner_axis,
+            outer_reservoir, returned[species_name + "_density"], update_returned);
         add(species["density_source"], S);
         if (diagnose) {
           particle_source[species_name] = S;
@@ -432,12 +497,15 @@ void BinormalExBDrift::transform_impl(GuardedOptions& state) {
         // Also electrons, if their momentum is evolved
         add(species["momentum_source"],
             boundaryExBSource(GET_VALUE(Field3D, species["momentum"]), settings.W, phi,
-                              inner_axis));
+                              inner_axis, outer_reservoir,
+                              returned[species_name + "_momentum"], update_returned));
       }
       if (species.isSet("pressure")) {
-        const Field3D E = 1.5
-                          * boundaryExBSource(GET_VALUE(Field3D, species["pressure"]),
-                                              settings.W, phi, inner_axis);
+        const Field3D E =
+            1.5
+            * boundaryExBSource(GET_VALUE(Field3D, species["pressure"]), settings.W, phi,
+                                inner_axis, outer_reservoir,
+                                returned[species_name + "_pressure"], update_returned);
         add(species["energy_source"], E);
         if (diagnose) {
           energy_source[species_name] = E;

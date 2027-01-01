@@ -1,7 +1,7 @@
 """Set up the runs of one W7-X configuration, with the density and temperature
 outside the island taken from measurements instead of a heating source.
 
-    python3 make_case.py low|standard|high [--density low|high] [--drift f] [--field forward|reversed]
+    python3 make_case.py low|standard|high [--density low|medium|high] [--drift f] [--field forward|reversed]
                          [--nx 32] [--ny 64] [--D 0.5] [--chi 1.5]
                          [--core n T] [--wall n T] [--target plate|radial|shadow|traced]
                          [--limiter 0.35] [--tilt 0] [--shadow-length 60] [--shadow-map table.txt] [--hole 0.12]
@@ -16,11 +16,14 @@ an input file made from recycling/BOUT.inp and exb/BOUT.inp:
   - fixed density and temperature (Te = Ti) at the outer boundary, one pair on the
     core-facing half and one on the wall-facing half [1e19 m^-3, eV]
   - no volume source; D = 0.5 and chi = 1.5 m^2/s
---density (standard only): the ends of the density scan of Flom et al.,
-arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW and 6e19 m^-3 at 4 MW, with
+--density (standard only): the ends and the middle of the density scan of Flom et al.,
+arXiv:2312.01240, line-averaged 0.7e19 m^-3 at 1 MW, 3e19 m^-3 at 3 MW and 6e19 m^-3 at 4 MW, with
 their D = 0.2 and chi = 1.5 m^2/s. The directories are then called
-standard-lowdens-* and standard-highdens-*.
+standard-lowdens-*, standard-mediumdens-* and standard-highdens-*.
 Then prints the commands to run.
+--wall n T: density and temperature outside the wall-facing half. Use it with the drift. The default
+with --density is zero gradient: then no plasma is lost there, and the ExB flow brings back only what it carries out
+elsewhere (outer_reservoir in binormal_exb_drift.hxx).
 --field: direction of the magnetic field, for the upper divertor. forward: counter-clockwise from above. The programs of Flom et al. had
 reversed field (Killer et al., Nucl. Fusion 65 (2025) 056026). The other field gives the mirror image.
 --target: plate and radial are walls, shadow is a loss behind a line (see
@@ -72,7 +75,7 @@ VALUES = {
 # Fig. 3 of Flom et al., measured from 2 cm outside the separatrix and extrapolated to
 # it. The high density is not extrapolated: it would exceed the line average. Nothing
 # was measured on the short wall side, between the plate and the X-points: zero gradient.
-SCAN = {"low": ((0.24, 110), None), "high": ((5.0, 36), None)}
+SCAN = {"low": ((0.24, 110), None), "medium": ((1.3, 50), None), "high": ((5.0, 36), None)}
 
 CARBON_WIDTH = 0.35  # Of the peak of the carbon at the O-point, over the island radius
 GAS_ENERGY = 3.0  # [eV]: atoms from the dissociation of molecules
@@ -213,6 +216,9 @@ for case in ("recycling", "exb"):
         t = t.replace("sigma_perp = 3e-2 ", f"outer_equipotential = mesh:side\nsigma_perp = {sigma} ", 1)
     if case == "exb" and o.target == "traced":
         t = t.replace("[current_balance]", "[current_balance]\nending_lines = shadow_part", 1)
+    if case == "exb" and closed and not wall:  # No plasma flows in from behind the island, except what flowed out
+        assert t.count("inner_axis = true") == 1
+        t = t.replace("inner_axis = true", "outer_reservoir = mesh:side\ninner_axis = true", 1)
     if closed:
         assert t.count("sheath_boundary_simple,") == 1
         t = t.replace("sheath_boundary_simple,", "target_shadow,")

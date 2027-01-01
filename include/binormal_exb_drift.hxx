@@ -185,6 +185,10 @@ struct BinormalExBDrift : public NamedComponent<BinormalExBDrift> {
   ///   - energy_advection    Include the energy advection term? Default true
   ///   - inner_axis          With vE_mode = potential: the inner boundary is a hole
   ///                         around an axis, which the flow crosses. Default false
+  ///   - outer_reservoir     With vE_mode = potential: 1 where the plasma outside of the
+  ///                         outer radial boundary has the boundary value, 0 where there is no
+  ///                         such plasma, so that the flow brings in only what it carries out
+  ///                         elsewhere at the same potential. Can be a function of y. Default 1
   ///   - diagnose            Save diagnostics? Default false
   ///
   BinormalExBDrift(std::string name, Options& alloptions, Solver* solver);
@@ -197,6 +201,10 @@ private:
   BinormalExBSettings settings;
   Field3D abs_W;   ///< |w|, wave speed used in the Lax flux
   bool inner_axis; ///< Does the ExB flow cross the inner boundary (a hole at the axis)?
+  Field3D outer_reservoir; ///< Is there plasma to flow in through the outer boundary?
+  bool outer_streamlines;  ///< Is outer_reservoir set?
+  std::map<std::string, Field3D> returned; ///< What flows in where there is no reservoir
+  BoutReal returned_time;                  ///< When it was calculated
   bool diagnose;   ///< Save diagnostics?
 
   /// Diagnostics for each species: particle and energy sources due to the
